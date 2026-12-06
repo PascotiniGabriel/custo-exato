@@ -488,6 +488,21 @@ function exportJSON() { const c = JSON.parse(JSON.stringify(DB)); c.settings.gem
 function exportCSV() { const rows = [['Insumo','Categoria','Embalagem','Preço','Qtd uso','Unidade','Custo por uso','Confirmado']].concat(DB.items.map(i=>[i.name,i.category,i.pkgLabel,i.pkgPrice,i.pkgQty,i.unit,unitCost(i).toFixed(4),i.confirmed?'sim':'não'])); download('insumos.csv', '﻿'+rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n'), 'text/csv'); }
 function importJSON(f) { if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.items || !d.procedures) return alert('Arquivo inválido'); if (!confirm('Substituir dados atuais pelo backup?')) return; const keys = {geminiKey:DB.settings.geminiKey, groqKey:DB.settings.groqKey}; DB = d; Object.assign(DB.settings, keys); save(); render(); alert('Importado!'); }).catch(e => alert('Erro: '+e.message)); }
 
+// Configuração por link: ...#key=CHAVE salva a chave só neste aparelho e escolhe modelo automaticamente
+async function autoPickGemini() {
+  try { const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {headers:{'x-goog-api-key':DB.settings.geminiKey}}); const j = await r.json();
+    const names = (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+    const flash = names.filter(n=>/^gemini-[\d.]+-flash(-latest)?$/.test(n)).sort((x,y)=>parseFloat(y.split('-')[1])-parseFloat(x.split('-')[1]));
+    const pick = flash[0] || names.find(n=>n.includes('flash') && !/image|tts|audio|live|embed/.test(n));
+    if (pick) { DB.settings.geminiModel = pick; save(); }
+    return pick;
+  } catch { return null; }
+}
+if (location.hash.startsWith('#key=')) {
+  DB.settings.geminiKey = decodeURIComponent(location.hash.slice(5)).trim(); DB.settings.provider = 'gemini'; save();
+  history.replaceState(null, '', location.pathname); tab = 'ai';
+  autoPickGemini().then(m => { alert(m ? `✅ IA configurada! Modelo: ${m}` : '⚠️ Chave salva, mas não consegui listar modelos. Veja em Config.'); render(); });
+}
 window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'dash'; render(); });
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
