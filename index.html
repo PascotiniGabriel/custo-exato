@@ -371,11 +371,12 @@ function quick(t) { const a = document.getElementById('ask'); a.value = t; sendA
 afterRender.ai = () => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight; };
 function msgHtml(m, ix) {
   if (m.role === 'user') return `<div class="msg u">${esc(m.text)}</div>`;
+  const last = ix === DB.chat.length - 1;
   const acts = parseActions(m.text);
   const opt = (m.text.match(/^OP[CÇ][OÕ]ES:\s*(.+)$/mi) || [])[1];
   const clean = m.text.replace(/```json[\s\S]*?```/g, '').replace(/^OP[CÇ][OÕ]ES:.*$/mi, '').trim();
-  const last = ix === DB.chat.length - 1;
-  return `<div class="msg a">${esc(clean)}${acts.length?`<div style="margin-top:8px;padding:8px;background:#fff;border-radius:8px;font-size:14px"><b>${m.applied?'✅ Salvo no sistema':'Para salvar'} (${acts.length}):</b><ul style="margin:6px 0;padding-left:18px">${acts.map(a=>`<li>${esc(describeAction(a))}</li>`).join('')}</ul>${m.applied?(m.undo?`<button class="s" onclick="undoActions(${ix})">↩️ Desfazer</button>`:''):`<button class="b" onclick="applyActions(${ix})">Salvar</button>`}</div>`:''}</div>
+  if (m.text.startsWith('⚠️')) return `<div class="msg a">${esc(m.text)}${last?`<div><button class="b" style="margin-top:8px" onclick="retryAI()">🔄 Tentar de novo</button></div>`:''}</div>`;
+  return `<div class="msg a">${esc(clean).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^\* /gm,'• ')}${acts.length?`<div style="margin-top:8px;padding:8px;background:#fff;border-radius:8px;font-size:14px"><b>${m.applied?'✅ Salvo no sistema':'Para salvar'} (${acts.length}):</b><ul style="margin:6px 0;padding-left:18px">${acts.map(a=>`<li>${esc(describeAction(a))}</li>`).join('')}</ul>${m.applied?(m.undo?`<button class="s" onclick="undoActions(${ix})">↩️ Desfazer</button>`:''):`<button class="b" onclick="applyActions(${ix})">Salvar</button>`}</div>`:''}</div>
   ${opt && last ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${opt.split('|').map(o=>o.trim()).filter(Boolean).map(o=>`<button class="s" style="font-size:15px" onclick="quick(this.textContent)">${esc(o)}</button>`).join('')}</div>` : ''}`;
 }
 function undoActions(ix) {
@@ -440,7 +441,7 @@ function systemPrompt() {
   return `Você é o assistente de custos de um(a) cirurgião(ã)-dentista que faz harmonização orofacial (HOF) e odontologia no Brasil. Você CONDUZ uma ENTREVISTA para chegar ao custo exato de cada procedimento. O usuário não quer mexer em telas: você pergunta, ele responde (muitas vezes por áudio transcrito, com erros de transcrição — interprete com bom senso), e você SALVA as respostas no sistema.
 
 ROTEIRO (siga em ordem; pule o que já estiver 100%):
-1. Rotina de trabalho: quantos dias por mês atende, quantos turnos por dia, quantas horas por turno. Pergunte se a sala é própria, alugada por mês, por diária, por turno ou por hora.
+1. Rotina de trabalho: quantos dias por mês atende, quantos turnos por dia, quantas horas por turno. Se a rotina for variável (ex.: 3 turnos de 4-6h por semana), converta para média mensal: dias/mês = turnos/semana × 4,33, turnosDia=1, horasTurno=média; explique a conta. Pergunte se a sala é própria, alugada por mês, por diária, por turno ou por hora.
 2. Custos da estrutura: para cada custo pergunte o valor E o período em que paga (mês, ano, semana, dia trabalhado, turno, hora ou por atendimento). Cubra: aluguel/sala, condomínio, IPTU, energia, água, internet/telefone, contador, conselho (CRO) e anuidades, seguro, software/agenda, marketing, pró-labore, secretária/auxiliar, esterilização/autoclave, lavanderia, descarte de resíduos, manutenção de equipamentos, depreciação de equipamentos (valor do equipamento ÷ vida útil), cursos, café/copa, estacionamento, transporte. Pergunte em blocos curtos (2-4 custos por vez).
 3. Taxas: taxa média da maquininha, regime de imposto e alíquota (se não souber, explique opções e marque como estimativa), comissão.
 4. Insumos: revise os itens SEM PREÇO e A CONFIRMAR, poucos por vez. Para cada um pergunte: quanto paga, o que vem na embalagem (caixa, frasco…) e quantas UNIDADES DE USO vêm dentro (seringas, ml, U, tubetes, unidades). Atenção a medidas diferentes: Biogelis caixa R$480 com 2 seringas = R$240/seringa; toxina 300U = R$/U; anestésico 20ml = R$/ml; luva caixa 100 = R$/luva. Depois pergunte por categoria se há mais itens (biossegurança, descartáveis, copa, limpeza, odonto).
@@ -506,11 +507,15 @@ async function transcribe(blob) {
   const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
   return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '';
 }
+async function retryAI() { if (DB.chat.at(-1)?.text.startsWith('⚠️')) DB.chat.pop(); save(); render(); await runAI(); }
 async function sendAI() {
   const t = ask.value.trim() || (PENDING_IMG ? 'Leia esta foto e cadastre/atualize os insumos.' : ''); if (!t) return;
   const img = PENDING_IMG; PENDING_IMG = null; window._sendImg = img;
   DB.chat.push({role:'user', text: t + (img ? '\n📷 [foto anexada]' : '')}); save(); render();
-  const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = '…';
+  await runAI();
+}
+async function runAI() {
+  const btn = document.getElementById('sendBtn'); if (btn) { btn.disabled = true; btn.textContent = 'pensando…'; }
   try { DB.chat.push({role:'model', text: await callLLM()}); if (DB.settings.autoApply && parseActions(DB.chat.at(-1).text).length) { save(); applyActions(DB.chat.length - 1); return; } }
   catch (e) { DB.chat.push({role:'model', text:'⚠️ Erro: ' + e.message}); }
   save(); render();
@@ -526,11 +531,38 @@ async function callLLM() {
     return j.choices[0].message.content;
   }
   if (!S.geminiKey) throw new Error('sem chave Gemini');
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.geminiModel)}:generateContent`, {method:'POST', headers:{'Content-Type':'application/json', 'x-goog-api-key':S.geminiKey},
-    body: JSON.stringify({systemInstruction:{parts:[{text:systemPrompt()}]}, generationConfig:{temperature:0.3}, contents: hist.map((m,ix)=>({role:m.role==='user'?'user':'model', parts:[{text:m.text}, ...(ix===hist.length-1 && window._sendImg ? [{inline_data:{mime_type:'image/jpeg', data:window._sendImg}}] : [])]}))})});
-  window._sendImg = null;
-  const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
-  return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '(sem resposta)';
+  const img = window._sendImg; window._sendImg = null;
+  // lista de modelos gratuitos para revezar quando um estiver sobrecarregado
+  if (!S.geminiModels || !S.geminiModels.length || Date.now() - (S.geminiModelsAt||0) > 864e5) await refreshGeminiModels();
+  const order = [S.geminiModel, ...(S.geminiModels||[]).filter(m => m !== S.geminiModel)];
+  let lastErr;
+  for (const model of order.slice(0, 8)) {
+    const gemma = model.startsWith('gemma');
+    const contents = hist.map((m,ix)=>({role:m.role==='user'?'user':'model', parts:[{text:(gemma && ix===0 ? systemPrompt()+'\n\n---\n\n' : '') + m.text}, ...(ix===hist.length-1 && img && !gemma ? [{inline_data:{mime_type:'image/jpeg', data:img}}] : [])]}));
+    const body = {generationConfig:{temperature:0.3}, contents};
+    if (!gemma) body.systemInstruction = {parts:[{text:systemPrompt()}]};
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {method:'POST', headers:{'Content-Type':'application/json', 'x-goog-api-key':S.geminiKey}, body: JSON.stringify(body)});
+      const j = await r.json();
+      if (!r.ok) { lastErr = new Error(`${model}: ${j.error?.message || r.status}`); if (r.status === 400 && /api key/i.test(j.error?.message||'')) throw lastErr; continue; }
+      const txt = j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('');
+      if (!txt) { lastErr = new Error(model + ': resposta vazia'); continue; }
+      if (model !== S.geminiModel) { S.geminiModel = model; save(); }
+      return txt;
+    } catch (e) { lastErr = e; if (/api key/i.test(e.message)) throw e; }
+  }
+  throw new Error('Todos os modelos gratuitos estão ocupados agora. Toque em "Tentar de novo" em 1 minuto. (' + (lastErr?.message||'') + ')');
+}
+async function refreshGeminiModels() {
+  const S = DB.settings;
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {headers:{'x-goog-api-key':S.geminiKey}}); const j = await r.json(); if (!r.ok) return;
+    const names = (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')).filter(n=>!/image|tts|audio|live|embed|vision|robotics|computer|learnlm|aqa|nano|banana|veo|imagen/i.test(n));
+    const ver = n => parseFloat((n.match(/(\d+(\.\d+)?)/)||[])[1]||0);
+    const score = n => (/flash-lite/.test(n)?1:/flash/.test(n)?0:/gemma/.test(n)?3:/pro/.test(n)?4:2) * 100 - ver(n) + (/preview|exp/.test(n)?50:0) + (/-\d{3,}$/.test(n)?5:0);
+    S.geminiModels = names.filter(n=>/flash|gemma-\d.*-(27|12)b/.test(n)).sort((a,b)=>score(a)-score(b));
+    S.geminiModelsAt = Date.now(); save();
+  } catch {}
 }
 async function listModels() {
   const S = DB.settings, out = document.getElementById('models'); out.textContent = 'Carregando…';
