@@ -48,6 +48,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .chat{display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto;padding:4px}
 .msg{padding:10px 12px;border-radius:12px;max-width:90%;white-space:pre-wrap}
 .msg.u{align-self:flex-end;background:var(--pri);color:#fff}
+.typing span{display:inline-block;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--pri);animation:blink 1.2s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}@keyframes blink{0%,80%,100%{opacity:.2}40%{opacity:1}}
 .msg.a{align-self:flex-start;background:var(--pri2)}
 dialog{border:0;border-radius:16px;padding:0;width:min(760px,96vw);max-height:92vh}
 dialog::backdrop{background:#0005}
@@ -361,7 +362,7 @@ VIEWS.ai = () => {
   <div class="card"><h2>Seu progresso</h2>${pr.map(([t,v,d])=>`<div style="margin:6px 0"><div class="row" style="justify-content:space-between"><b style="flex:2">${v>=1?'✅':'⬜'} ${t}</b><span class="mut" style="flex:1;text-align:right">${d}</span></div><div class="bar" style="height:8px"><span style="width:${Math.round(v*100)}%;background:${v>=1?'#2e7d4f':'#7a4e8c'}"></span></div></div>`).join('')}
   <div class="row" style="margin-top:12px"><button class="b" style="font-size:17px;padding:14px" onclick="quick(DB.chat.length?'Vamos continuar a entrevista de onde paramos.':'Oi! Quero configurar tudo. Me entreviste passo a passo.')">${DB.chat.length?'▶️ Continuar entrevista':'▶️ Começar entrevista'}</button></div></div>
   <div class="card">
-  <div id="imgPrev">${PENDING_IMG?`<p class="mut">📎 Foto anexada <button class="d" onclick="PENDING_IMG=null;render()">remover</button></p>`:''}</div><div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}</div>
+  <div id="imgPrev">${PENDING_IMG?`<p class="mut">📎 Foto anexada <button class="d" onclick="PENDING_IMG=null;render()">remover</button></p>`:''}</div><div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}${THINKING?`<div class="msg a" id="thinking"><span class="typing"><span></span><span></span><span></span></span> <span class="mut" id="thinkTxt">${esc(THINKING)}</span></div>`:''}</div>
   <div class="row" style="margin-top:10px"><div style="flex:5"><textarea id="ask" placeholder="Responda aqui, ou toque em 🎤 e fale"></textarea></div>
   <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px"><button class="b" id="sendBtn" onclick="sendAI()">Enviar</button>
   <button class="s" id="micBtn" onclick="toggleRec()" style="font-size:18px">🎤 Falar</button>
@@ -476,6 +477,8 @@ AÇÕES — para salvar, inclua UM bloco \`\`\`json {"actions":[...]} \`\`\` com
 {"action":"add_procedure","name":"...","area":"HOF|Odontologia","isKit":false,"minutes":30,"price":0,"notes":"","lines":[{"kit":"Kit atendimento (base)","qty":1},{"item":"nome exato","qty":1}]}
 {"action":"update_procedure","name":"nome existente","set":{"price":0,"minutes":30,"lines":[...]}}   {"action":"delete_procedure","name":"..."}`;
 }
+let THINKING = '';
+function setThinking(t) { THINKING = t; const el = document.getElementById('thinkTxt'); if (el) el.textContent = t; else if (tab === 'ai') render(); }
 let PENDING_IMG = null, REC = null, CHUNKS = [];
 function attachImg(f) { if (!f) return; if (DB.settings.provider !== 'gemini') alert('Leitura de foto funciona com o Gemini. Troque o provedor em Config.');
   const img = new Image(); img.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(img.width, img.height)); c.width = img.width*k; c.height = img.height*k; c.getContext('2d').drawImage(img,0,0,c.width,c.height); PENDING_IMG = c.toDataURL('image/jpeg', .85).split(',')[1]; render(); }; img.src = URL.createObjectURL(f); }
@@ -515,8 +518,12 @@ async function sendAI() {
   await runAI();
 }
 async function runAI() {
+  const t0 = Date.now(); setThinking('Pensando…'); const tick = setInterval(() => { const s = Math.round((Date.now()-t0)/1000); const el = document.getElementById('thinkTxt'); if (el && s > 3) el.textContent = el.textContent.replace(/ \(\d+s\)$/, '') + ` (${s}s)`; }, 1000);
   const btn = document.getElementById('sendBtn'); if (btn) { btn.disabled = true; btn.textContent = 'pensando…'; }
-  try { DB.chat.push({role:'model', text: await callLLM()}); if (DB.settings.autoApply && parseActions(DB.chat.at(-1).text).length) { save(); applyActions(DB.chat.length - 1); return; } }
+  let reply, err;
+  try { reply = await callLLM(); } catch (e) { err = e; }
+  clearInterval(tick); THINKING = '';
+  try { if (err) throw err; DB.chat.push({role:'model', text: reply}); if (DB.settings.autoApply && parseActions(DB.chat.at(-1).text).length) { save(); applyActions(DB.chat.length - 1); return; } }
   catch (e) { DB.chat.push({role:'model', text:'⚠️ Erro: ' + e.message}); }
   save(); render();
 }
@@ -536,7 +543,8 @@ async function callLLM() {
   if (!S.geminiModels || !S.geminiModels.length || Date.now() - (S.geminiModelsAt||0) > 864e5) await refreshGeminiModels();
   const order = [S.geminiModel, ...(S.geminiModels||[]).filter(m => m !== S.geminiModel)];
   let lastErr;
-  for (const model of order.slice(0, 8)) {
+  for (const [k, model] of order.slice(0, 8).entries()) {
+    setThinking(k ? `Modelo ocupado, tentando outro: ${model}…` : 'Pensando…');
     const gemma = model.startsWith('gemma');
     const contents = hist.map((m,ix)=>({role:m.role==='user'?'user':'model', parts:[{text:(gemma && ix===0 ? systemPrompt()+'\n\n---\n\n' : '') + m.text}, ...(ix===hist.length-1 && img && !gemma ? [{inline_data:{mime_type:'image/jpeg', data:img}}] : [])]}));
     const body = {generationConfig:{temperature:0.3}, contents};

@@ -1,5 +1,5 @@
 // Cache offline: rede primeiro, cache como reserva
-const C = 'custoexato-v5';
+const C = 'custoexato-v6';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'seed.js', 'manifest.webmanifest', 'icon.svg']))); });
 self.addEventListener('activate', e => self.clients.claim());
 self.addEventListener('fetch', e => {
