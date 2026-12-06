@@ -77,7 +77,7 @@ const pct = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', {maximumFractionD
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function seedDB() {
-  const db = {items:[], procedures:[], fixed:[], settings:{hoursMonth:160, cardFee:3.5, tax:6, commission:0, provider:'gemini', geminiKey:'', geminiModel:'gemini-2.5-flash', groqKey:'', groqModel:'llama-3.3-70b-versatile', groqAudioModel:'whisper-large-v3-turbo', autoSend:true}, chat:[], salesMonth:{}};
+  const db = {items:[], procedures:[], fixed:[], settings:{diasMes:20, turnosDia:2, horasTurno:4, autoApply:true, workSet:false, cardFee:3.5, tax:6, commission:0, provider:'gemini', geminiKey:'', geminiModel:'gemini-2.5-flash', groqKey:'', groqModel:'llama-3.3-70b-versatile', groqAudioModel:'whisper-large-v3-turbo', autoSend:true}, chat:[], salesMonth:{}};
   const byName = {};
   SEED.items.forEach(([name, cat, price, qty, unit, pkg]) => {
     const it = {id:uid(), name, category:cat, pkgPrice:price, pkgQty:qty, unit, pkgLabel:pkg, supplier:'', stock:0, minStock:0, confirmed:false, notes:'Sugestão inicial — confirmar preço/unidade', updated:Date.now()};
@@ -92,6 +92,7 @@ function seedDB() {
 let DB;
 try { DB = JSON.parse(localStorage.getItem(KEY)) || seedDB(); } catch { DB = seedDB(); }
 DB.settings = {...seedDB().settings, ...DB.settings};
+DB.fixed.forEach(f => f.period ||= 'mes');
 const save = () => localStorage.setItem(KEY, JSON.stringify(DB));
 save();
 if (navigator.storage?.persist) navigator.storage.persist();
@@ -108,12 +109,28 @@ function lineCost(l, depth = 0) {
   if (l.type === 'kit') return materialCost(procById(l.ref), depth + 1) * num(l.qty);
   return unitCost(itemById(l.ref)) * num(l.qty);
 }
-const fixedMonth = () => DB.fixed.reduce((s, f) => s + num(f.value), 0);
-const costHour = () => DB.settings.hoursMonth > 0 ? fixedMonth() / DB.settings.hoursMonth : 0;
+// Custos com período variável: tudo é convertido para custo por hora de trabalho (ou por atendimento)
+const PERIODS = {mes:'por mês', ano:'por ano', semana:'por semana', dia:'por dia trabalhado', turno:'por turno', hora:'por hora', atendimento:'por atendimento'};
+const hoursMonth = () => num(DB.settings.diasMes) * num(DB.settings.turnosDia) * num(DB.settings.horasTurno);
+function toHour(f) {
+  const S = DB.settings, H = hoursMonth(), v = num(f.value), hDia = num(S.turnosDia) * num(S.horasTurno);
+  switch (f.period) {
+    case 'ano': return H ? v / 12 / H : 0;
+    case 'semana': return H ? v * 52 / 12 / H : 0;
+    case 'dia': return hDia ? v / hDia : 0;
+    case 'turno': return num(S.horasTurno) ? v / num(S.horasTurno) : 0;
+    case 'hora': return v;
+    case 'atendimento': return 0;
+    default: return H ? v / H : 0;
+  }
+}
+const costHour = () => DB.fixed.reduce((s, f) => s + toHour(f), 0);
+const costAtend = () => DB.fixed.filter(f => f.period === 'atendimento').reduce((s, f) => s + num(f.value), 0);
+const fixedMonth = () => costHour() * hoursMonth();
 function analyze(p) {
   const S = DB.settings;
   const mat = materialCost(p);
-  const fixo = costHour() * num(p.minutes) / 60;
+  const fixo = p.isKit ? 0 : costHour() * num(p.minutes) / 60 + costAtend();
   const price = num(p.price);
   const varFees = price * (num(S.cardFee) + num(S.tax) + num(S.commission)) / 100;
   const total = mat + fixo + varFees;
@@ -131,8 +148,8 @@ function explode(p, mult = 1, acc = {}, depth = 0) {
 }
 
 // ===================== UI base =====================
-const TABS = [['dash','📊 Dashboard'],['items','📦 Insumos'],['procs','🩺 Procedimentos'],['fixed','🏢 Custos fixos'],['doc','📄 Documento'],['ai','🤖 Assistente IA'],['cfg','⚙️ Config']];
-let tab = location.hash.slice(1) || 'dash';
+const TABS = [['ai','🤖 Assistente'],['dash','📊 Dashboard'],['items','📦 Insumos'],['procs','🩺 Procedimentos'],['fixed','🏢 Estrutura e custos'],['doc','📄 Documento'],['cfg','⚙️ Config']];
+let tab = location.hash.slice(1) || 'ai';
 function renderNav() {
   document.getElementById('nav').innerHTML = TABS.map(([k, t]) => `<button class="${k===tab?'on':''}" onclick="go('${k}')">${t}</button>`).join('');
 }
@@ -159,7 +176,7 @@ VIEWS.dash = () => {
   const maxTot = Math.max(1, ...procs.map(x => Math.max(x.a.total, x.a.price)));
   // projeção mensal
   let rev = 0, cost = 0;
-  procs.forEach(({p, a}) => { const q = num(DB.salesMonth[p.id]); rev += q * a.price; cost += q * (a.mat + a.varFees); });
+  procs.forEach(({p, a}) => { const q = num(DB.salesMonth[p.id]); rev += q * a.price; cost += q * (a.mat + a.varFees + costAtend()); });
   const monthProfit = rev - cost - fixedMonth();
   // itens mais caros por uso
   const usage = {};
@@ -170,7 +187,7 @@ VIEWS.dash = () => {
   <div class="kpis">
     <div class="kpi"><div class="l">Insumos cadastrados</div><div class="v">${DB.items.length}</div><div class="mut">${unconf ? `<span class="pill">${unconf} a confirmar</span>` : '<span class="pill ok">todos confirmados</span>'}</div></div>
     <div class="kpi"><div class="l">Procedimentos</div><div class="v">${procs.length}</div><div class="mut">${procs.length - priced.length} sem preço de venda</div></div>
-    <div class="kpi"><div class="l">Custo fixo / hora clínica</div><div class="v">${brl(costHour())}</div><div class="mut">${brl(fixedMonth())}/mês ÷ ${DB.settings.hoursMonth}h</div></div>
+    <div class="kpi"><div class="l">Custo fixo / hora clínica</div><div class="v">${brl(costHour())}</div><div class="mut">${brl(fixedMonth())}/mês ÷ ${hoursMonth()}h</div></div>
     <div class="kpi"><div class="l">Margem média</div><div class="v ${avgMargin>=0?'pos':'neg'}">${pct(avgMargin)}</div><div class="mut">procedimentos com preço</div></div>
     <div class="kpi"><div class="l">Lucro projetado no mês</div><div class="v ${monthProfit>=0?'pos':'neg'}">${brl(monthProfit)}</div><div class="mut">faturamento ${brl(rev)}</div></div>
   </div>
@@ -297,18 +314,21 @@ function delProc(id) {
   save(); closeDlg();
 }
 
-VIEWS.fixed = () => `<div class="card"><h2>Custos fixos mensais</h2>
-  <p class="mut">Tudo que você paga todo mês independente de atender. Vira um custo por hora de cadeira, somado a cada procedimento conforme o tempo.</p>
-  <table>${DB.fixed.map((f,ix)=>`<tr><td><input value="${esc(f.name)}" onchange="DB.fixed[${ix}].name=this.value;save()"></td><td style="width:160px"><input inputmode="decimal" value="${f.value}" onchange="DB.fixed[${ix}].value=num(this.value);save();render()"></td><td style="width:50px"><button class="d" onclick="DB.fixed.splice(${ix},1);save();render()">✕</button></td></tr>`).join('')}
-  <tr><td><b>Total</b></td><td class="n"><b>${brl(fixedMonth())}</b></td><td></td></tr></table>
-  <button class="s" style="margin-top:10px" onclick="DB.fixed.push({id:uid(),name:'Novo custo',value:0});save();render()">+ Adicionar</button></div>
-  <div class="card"><h2>Parâmetros</h2><div class="row">
-  <div><label>Horas clínicas/mês</label><input inputmode="decimal" value="${DB.settings.hoursMonth}" onchange="DB.settings.hoursMonth=num(this.value);save();render()"></div>
-  <div><label>Taxa cartão (%)</label><input inputmode="decimal" value="${DB.settings.cardFee}" onchange="DB.settings.cardFee=num(this.value);save();render()"></div>
-  <div><label>Impostos (%)</label><input inputmode="decimal" value="${DB.settings.tax}" onchange="DB.settings.tax=num(this.value);save();render()"></div>
-  <div><label>Comissão (%)</label><input inputmode="decimal" value="${DB.settings.commission}" onchange="DB.settings.commission=num(this.value);save();render()"></div></div>
-  <p>Custo por hora: <b>${brl(costHour())}</b> · por minuto: <b>${brl4(costHour()/60)}</b></p>
-  <p class="mut">Valores de taxa/imposto são exemplo — confirme com seu contador e sua maquininha.</p></div>`;
+VIEWS.fixed = () => { const S = DB.settings; const sel = (ix, v) => `<select onchange="DB.fixed[${ix}].period=this.value;save();render()">${Object.entries(PERIODS).map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('')}</select>`;
+  return `<div class="card"><h2>Sua rotina de trabalho</h2><div class="row">
+  <div><label>Dias trabalhados por mês</label><input inputmode="decimal" value="${S.diasMes}" onchange="DB.settings.diasMes=num(this.value);save();render()"></div>
+  <div><label>Turnos por dia</label><input inputmode="decimal" value="${S.turnosDia}" onchange="DB.settings.turnosDia=num(this.value);save();render()"></div>
+  <div><label>Horas por turno</label><input inputmode="decimal" value="${S.horasTurno}" onchange="DB.settings.horasTurno=num(this.value);save();render()"></div></div>
+  <p class="mut">= ${hoursMonth()} horas de cadeira por mês</p></div>
+  <div class="card"><h2>Custos da estrutura</h2>
+  <p class="mut">Cada custo no período em que você paga (diária de sala, turno, hora, mês, ano, por atendimento). O sistema converte tudo para custo por hora e soma no procedimento conforme o tempo.</p>
+  <div class="tw"><table><tr><th>Custo</th><th>Valor (R$)</th><th>Período</th><th class="n">= por hora</th><th></th></tr>${DB.fixed.map((f,ix)=>`<tr><td><input value="${esc(f.name)}" onchange="DB.fixed[${ix}].name=this.value;save()"></td><td style="width:120px"><input inputmode="decimal" value="${f.value}" onchange="DB.fixed[${ix}].value=num(this.value);save();render()"></td><td style="width:170px">${sel(ix,f.period)}</td><td class="n">${f.period==='atendimento'?brl(num(f.value))+'/atend.':brl4(toHour(f))}</td><td style="width:50px"><button class="d" onclick="DB.fixed.splice(${ix},1);save();render()">✕</button></td></tr>`).join('')}</table></div>
+  <button class="s" style="margin-top:10px" onclick="DB.fixed.push({id:uid(),name:'Novo custo',value:0,period:'mes'});save();render()">+ Adicionar custo</button>
+  <p>Custo por hora: <b>${brl(costHour())}</b> · por minuto: <b>${brl4(costHour()/60)}</b> · por atendimento: <b>${brl(costAtend())}</b> · equivalente mensal: <b>${brl(fixedMonth())}</b></p></div>
+  <div class="card"><h2>Taxas sobre o preço</h2><div class="row">
+  <div><label>Taxa cartão (%)</label><input inputmode="decimal" value="${S.cardFee}" onchange="DB.settings.cardFee=num(this.value);save();render()"></div>
+  <div><label>Impostos (%)</label><input inputmode="decimal" value="${S.tax}" onchange="DB.settings.tax=num(this.value);save();render()"></div>
+  <div><label>Comissão (%)</label><input inputmode="decimal" value="${S.commission}" onchange="DB.settings.commission=num(this.value);save();render()"></div></div></div>`; };
 
 VIEWS.doc = () => {
   const procs = DB.procedures.filter(p => !p.isKit).sort((a,b)=>(a.area||'').localeCompare(b.area||'')||a.name.localeCompare(b.name));
@@ -324,22 +344,43 @@ VIEWS.doc = () => {
 };
 
 // ===================== Assistente IA =====================
+function progress() {
+  const S = DB.settings, procs = DB.procedures.filter(p=>!p.isKit), conf = DB.items.filter(i=>i.confirmed && i.pkgPrice>0).length;
+  return [
+    ['1. Rotina de trabalho', S.workSet ? 1 : 0, S.workSet ? `${hoursMonth()} h/mês` : 'dias, turnos, horas'],
+    ['2. Custos da estrutura', DB.fixed.some(f=>num(f.value)>0) ? 1 : 0, `${DB.fixed.filter(f=>num(f.value)>0).length} preenchidos`],
+    ['3. Taxas e impostos', S.taxSet ? 1 : 0, `cartão ${S.cardFee}% · imposto ${S.tax}%`],
+    ['4. Insumos', DB.items.length ? conf/DB.items.length : 0, `${conf}/${DB.items.length} confirmados com preço`],
+    ['5. Procedimentos', procs.length ? procs.filter(p=>p.price>0 && p.lines.length>1).length/procs.length : 0, `${procs.filter(p=>p.price>0).length}/${procs.length} completos`]
+  ];
+}
 VIEWS.ai = () => {
   const S = DB.settings, key = S.provider==='groq'?S.groqKey:S.geminiKey;
-  return `<div class="card">${key?'':`<p class="neg">Configure a chave da API em ⚙️ Config primeiro.</p>`}
-  <p class="mut" style="margin-top:0">O assistente vê seus insumos e procedimentos. Ele pode sugerir/cadastrar itens, montar procedimentos, conferir custos, sugerir preço. Ações propostas aparecem com botão “Aplicar” — nada muda sem você confirmar. Preços sugeridos pela IA podem estar errados: confirme sempre.</p>
+  const pr = progress();
+  return `${key?'':`<div class="card"><p class="neg" style="margin:0">⚠️ Falta a chave da IA. Abra o link de configuração que te passei ou vá em ⚙️ Config.</p></div>`}
+  <div class="card"><h2>Seu progresso</h2>${pr.map(([t,v,d])=>`<div style="margin:6px 0"><div class="row" style="justify-content:space-between"><b style="flex:2">${v>=1?'✅':'⬜'} ${t}</b><span class="mut" style="flex:1;text-align:right">${d}</span></div><div class="bar" style="height:8px"><span style="width:${Math.round(v*100)}%;background:${v>=1?'#2e7d4f':'#7a4e8c'}"></span></div></div>`).join('')}
+  <div class="row" style="margin-top:12px"><button class="b" style="font-size:17px;padding:14px" onclick="quick(DB.chat.length?'Vamos continuar a entrevista de onde paramos.':'Oi! Quero configurar tudo. Me entreviste passo a passo.')">${DB.chat.length?'▶️ Continuar entrevista':'▶️ Começar entrevista'}</button></div></div>
+  <div class="card">
   <div id="imgPrev">${PENDING_IMG?`<p class="mut">📎 Foto anexada <button class="d" onclick="PENDING_IMG=null;render()">remover</button></p>`:''}</div><div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}</div>
-  <div class="row" style="margin-top:10px"><div style="flex:5"><textarea id="ask" placeholder="Ex.: Monte o procedimento 'Restauração resina classe II' com os itens que eu já tenho; ou: Cadastre 'Resina Z350 4g' a R$ 90"></textarea></div>
+  <div class="row" style="margin-top:10px"><div style="flex:5"><textarea id="ask" placeholder="Responda aqui, ou toque em 🎤 e fale"></textarea></div>
   <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px"><button class="b" id="sendBtn" onclick="sendAI()">Enviar</button>
   <button class="s" id="micBtn" onclick="toggleRec()" style="font-size:18px">🎤 Falar</button>
-  <label class="s" style="text-align:center;padding:8px 12px;background:var(--pri2);border-radius:9px;color:var(--pri)">📷 Foto<input type="file" accept="image/*" style="display:none" onchange="attachImg(this.files[0])"></label><button class="s" onclick="if(confirm('Limpar conversa?')){DB.chat=[];save();render()}">Limpar</button></div></div></div>`;
+  <label class="s" style="text-align:center;padding:8px 12px;background:var(--pri2);border-radius:9px;color:var(--pri)">📷 Foto<input type="file" accept="image/*" style="display:none" onchange="attachImg(this.files[0])"></label><button class="s" onclick="if(confirm('Limpar conversa? (os dados cadastrados continuam)')){DB.chat=[];save();render()}">Limpar</button></div></div></div>`;
 };
+function quick(t) { const a = document.getElementById('ask'); a.value = t; sendAI(); }
 afterRender.ai = () => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight; };
 function msgHtml(m, ix) {
   if (m.role === 'user') return `<div class="msg u">${esc(m.text)}</div>`;
   const acts = parseActions(m.text);
-  const clean = m.text.replace(/```json[\s\S]*?```/g, '').trim();
-  return `<div class="msg a">${esc(clean)}${acts.length?`<div style="margin-top:8px;padding:8px;background:#fff;border-radius:8px"><b>Ações propostas (${acts.length}):</b><ul style="margin:6px 0;padding-left:18px">${acts.map(a=>`<li>${esc(describeAction(a))}</li>`).join('')}</ul>${m.applied?'<span class="pill ok">aplicado</span>':`<button class="b" onclick="applyActions(${ix})">Aplicar</button>`}</div>`:''}</div>`;
+  const opt = (m.text.match(/^OP[CÇ][OÕ]ES:\s*(.+)$/mi) || [])[1];
+  const clean = m.text.replace(/```json[\s\S]*?```/g, '').replace(/^OP[CÇ][OÕ]ES:.*$/mi, '').trim();
+  const last = ix === DB.chat.length - 1;
+  return `<div class="msg a">${esc(clean)}${acts.length?`<div style="margin-top:8px;padding:8px;background:#fff;border-radius:8px;font-size:14px"><b>${m.applied?'✅ Salvo no sistema':'Para salvar'} (${acts.length}):</b><ul style="margin:6px 0;padding-left:18px">${acts.map(a=>`<li>${esc(describeAction(a))}</li>`).join('')}</ul>${m.applied?(m.undo?`<button class="s" onclick="undoActions(${ix})">↩️ Desfazer</button>`:''):`<button class="b" onclick="applyActions(${ix})">Salvar</button>`}</div>`:''}</div>
+  ${opt && last ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${opt.split('|').map(o=>o.trim()).filter(Boolean).map(o=>`<button class="s" style="font-size:15px" onclick="quick(this.textContent)">${esc(o)}</button>`).join('')}</div>` : ''}`;
+}
+function undoActions(ix) {
+  const m = DB.chat[ix]; if (!m.undo || !confirm('Desfazer o que foi salvo nesta mensagem?')) return;
+  const chat = DB.chat; DB = JSON.parse(m.undo); DB.chat = chat; m.applied = false; delete m.undo; save(); render();
 }
 function parseActions(text) {
   const out = [];
@@ -348,9 +389,14 @@ function parseActions(text) {
 }
 function describeAction(a) {
   if (a.action === 'add_item') return `Novo insumo: ${a.name} — ${brl(num(a.pkgPrice))} (${a.pkgLabel||'emb.'} com ${a.pkgQty} ${a.unit})`;
-  if (a.action === 'update_item') return `Atualizar insumo "${a.name}": ${Object.entries(a.set||{}).map(([k,v])=>k+'='+v).join(', ')}`;
+  if (a.action === 'update_item') return (()=>{const it=findItem(a.name),st=a.set||{},pr=st.pkgPrice??it?.pkgPrice,q=st.pkgQty??it?.pkgQty,u=st.unit??it?.unit;return `${a.name}: ${brl(num(pr))} ÷ ${q} ${u} = ${brl4(num(q)?num(pr)/num(q):0)}/${u}`})();
   if (a.action === 'add_procedure') return `Novo ${a.isKit?'kit':'procedimento'}: ${a.name} (${(a.lines||[]).length} itens${a.price?', preço '+brl(num(a.price)):''})`;
   if (a.action === 'delete_item') return `Excluir insumo: ${a.name}`;
+  if (a.action === 'set_work') return 'Rotina/taxas: ' + Object.entries(a).filter(([k])=>k!=='action').map(([k,v])=>({diasMes:'dias/mês',turnosDia:'turnos/dia',horasTurno:'horas/turno',cardFee:'cartão %',tax:'imposto %',commission:'comissão %'}[k]||k)+': '+v).join(', ');
+  if (a.action === 'add_cost') return `Custo: ${a.name} — ${brl(num(a.value))} ${PERIODS[a.period]||a.period}`;
+  if (a.action === 'update_cost') return `Atualizar custo "${a.name}": ${Object.entries(a.set||{}).map(([k,v])=>k+'='+v).join(', ')}`;
+  if (a.action === 'delete_cost') return `Remover custo: ${a.name}`;
+  if (a.action === 'confirm_item') return `Confirmar insumo: ${a.name}`;
   if (a.action === 'delete_procedure') return `Excluir procedimento/kit: ${a.name}`;
   if (a.action === 'update_procedure') return `Atualizar procedimento "${a.name}": ${Object.keys(a.set||{}).join(', ')}`;
   return JSON.stringify(a);
@@ -368,39 +414,66 @@ function toLines(lines) {
 }
 function applyActions(ix) {
   const acts = parseActions(DB.chat[ix].text); const warn = [];
+  const snap = JSON.parse(JSON.stringify({...DB, chat:[]}));
   for (const a of acts) {
-    if (a.action === 'add_item') DB.items.push({id:uid(), name:a.name, category:a.category||'', pkgPrice:num(a.pkgPrice), pkgQty:num(a.pkgQty)||1, unit:a.unit||'un', pkgLabel:a.pkgLabel||'', supplier:a.supplier||'', stock:0, minStock:0, confirmed:false, notes:'Criado pela IA — confirmar', updated:Date.now()});
-    else if (a.action === 'update_item') { const it = findItem(a.name); if (it) { const s = a.set||{}; ['pkgPrice','pkgQty','stock','minStock'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(it, s, {confirmed:false, updated:Date.now()}); } else warn.push('Insumo não encontrado: '+a.name); }
+    if (a.action === 'add_item') DB.items.push({id:uid(), name:a.name, category:a.category||'', pkgPrice:num(a.pkgPrice), pkgQty:num(a.pkgQty)||1, unit:a.unit||'un', pkgLabel:a.pkgLabel||'', supplier:a.supplier||'', stock:0, minStock:0, confirmed:!a.estimate, notes:a.estimate?'Estimativa da IA — confirmar':'', history:[], updated:Date.now()});
+    else if (a.action === 'update_item') { const it = findItem(a.name); if (it) { const s = a.set||{}; ['pkgPrice','pkgQty','stock','minStock'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); if (it.pkgPrice !== s.pkgPrice && 'pkgPrice' in s) (it.history ||= []).push({date:Date.now(), pkgPrice:it.pkgPrice, pkgQty:it.pkgQty}); Object.assign(it, {confirmed:true}, s, {updated:Date.now()}); } else warn.push('Insumo não encontrado: '+a.name); }
     else if (a.action === 'add_procedure') { const {out, missing} = toLines(a.lines); missing.forEach(m=>warn.push('Item não encontrado: '+m)); DB.procedures.push({id:uid(), name:a.name, area:a.isKit?'Kit':(a.area||'HOF'), isKit:!!a.isKit, minutes:num(a.minutes), price:num(a.price), notes:a.notes||'', lines:out}); }
+    else if (a.action === 'set_work') { ['diasMes','turnosDia','horasTurno','cardFee','tax','commission'].forEach(k => { if (k in a) DB.settings[k] = num(a[k]); }); if ('diasMes' in a || 'horasTurno' in a) DB.settings.workSet = true; if ('cardFee' in a || 'tax' in a) DB.settings.taxSet = true; }
+    else if (a.action === 'add_cost') { const ex = DB.fixed.find(f => f.name.toLowerCase() === String(a.name).toLowerCase()); if (ex) Object.assign(ex, {value:num(a.value), period:a.period||'mes'}); else DB.fixed.push({id:uid(), name:a.name, value:num(a.value), period:PERIODS[a.period]?a.period:'mes'}); }
+    else if (a.action === 'update_cost') { const f = DB.fixed.find(f => f.name.toLowerCase().includes(String(a.name).toLowerCase())); if (!f) { warn.push('Custo não encontrado: '+a.name); continue; } const st = {...(a.set||{})}; if ('value' in st) st.value = num(st.value); Object.assign(f, st); }
+    else if (a.action === 'delete_cost') DB.fixed = DB.fixed.filter(f => f.name.toLowerCase() !== String(a.name).toLowerCase());
+    else if (a.action === 'confirm_item') { const it = findItem(a.name); if (it) it.confirmed = true; else warn.push('Insumo não encontrado: '+a.name); }
     else if (a.action === 'delete_item') { const it = findItem(a.name); if (!it) { warn.push('Não encontrado: '+a.name); continue; } DB.items = DB.items.filter(x=>x!==it); DB.procedures.forEach(p => p.lines = p.lines.filter(l => !(l.type==='item' && l.ref===it.id))); }
     else if (a.action === 'delete_procedure') { const p = findProc(a.name); if (!p) { warn.push('Não encontrado: '+a.name); continue; } DB.procedures = DB.procedures.filter(x=>x!==p); DB.procedures.forEach(q => q.lines = q.lines.filter(l => !(l.type==='kit' && l.ref===p.id))); }
     else if (a.action === 'update_procedure') { const p = findProc(a.name); if (!p) { warn.push('Procedimento não encontrado: '+a.name); continue; } const s = {...(a.set||{})}; if (s.lines) { const r = toLines(s.lines); s.lines = r.out; r.missing.forEach(m=>warn.push('Item não encontrado: '+m)); } ['minutes','price'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(p, s); }
   }
-  DB.chat[ix].applied = true; save(); render();
-  if (warn.length) alert(warn.join('\n'));
+  DB.chat[ix].applied = true; DB.chat[ix].undo = JSON.stringify(snap); if (warn.length) DB.chat[ix].warn = warn; save(); render();
+  if (warn.length) alert('Atenção:\n' + warn.join('\n'));
 }
 function systemPrompt() {
-  const items = DB.items.map(i => `${i.name} | cat:${i.category} | ${i.pkgPrice} R$ por ${i.pkgLabel} com ${i.pkgQty} ${i.unit} | custo/uso ${unitCost(i).toFixed(4)} R$/${i.unit}${i.confirmed?'':' | NÃO CONFIRMADO'}`).join('\n');
-  const procs = DB.procedures.map(p => { const a = analyze(p); return `${p.isKit?'[KIT] ':''}${p.name} | área ${p.area} | ${p.minutes}min | preço ${p.price} | material ${a.mat.toFixed(2)} | custo total ${a.total.toFixed(2)} | itens: ${p.lines.map(l=>{const x=l.type==='kit'?procById(l.ref):itemById(l.ref);return (l.type==='kit'?'kit ':'')+(x?.name)+' x'+l.qty}).join('; ')}`; }).join('\n');
-  return `Você é assistente de gestão de custos de uma clínica de harmonização orofacial (HOF) e odontologia, no Brasil. Responda em português, direto e objetivo.
-Objetivo: chegar ao custo EXATO de cada procedimento. Cada insumo tem preço da embalagem e quantas unidades de uso ela contém (ex.: caixa Biogelis R$480 com 2 seringas = R$240/seringa; Dysport 300U = R$3/U). Quantidades nos procedimentos são SEMPRE na unidade de uso do insumo.
-Nunca invente preços como se fossem fatos: quando sugerir preço de mercado, diga que é estimativa a confirmar. Se faltar informação, pergunte.
-Parâmetros: custo fixo/mês ${fixedMonth().toFixed(2)}; horas/mês ${DB.settings.hoursMonth}; custo/hora ${costHour().toFixed(2)}; cartão ${DB.settings.cardFee}%; impostos ${DB.settings.tax}%; comissão ${DB.settings.commission}%.
+  const S = DB.settings;
+  const items = DB.items.map(i => `- ${i.name} | cat:${i.category} | R$${i.pkgPrice} por ${i.pkgLabel} contendo ${i.pkgQty} ${i.unit} | custo/uso R$${unitCost(i).toFixed(4)}/${i.unit} | ${i.confirmed && i.pkgPrice>0 ? 'OK' : (i.pkgPrice>0 ? 'A CONFIRMAR' : 'SEM PREÇO')}`).join('\n');
+  const procs = DB.procedures.map(p => { const a = analyze(p); return `- ${p.isKit?'[KIT] ':''}${p.name} | área ${p.area} | ${p.minutes}min | preço R$${p.price} | material R$${a.mat.toFixed(2)} | custo total R$${a.total.toFixed(2)} | itens: ${p.lines.map(l=>{const x=l.type==='kit'?procById(l.ref):itemById(l.ref);return (l.type==='kit'?'kit ':'')+(x?.name)+' x'+l.qty+(l.type==='item'?' '+(x?.unit||''):'')}).join('; ')}`; }).join('\n');
+  const costs = DB.fixed.map(f => `- ${f.name}: R$${f.value} ${PERIODS[f.period]}`).join('\n');
+  const pr = progress().map(([t,v,d]) => `${t}: ${Math.round(v*100)}% (${d})`).join('\n');
+  return `Você é o assistente de custos de um(a) cirurgião(ã)-dentista que faz harmonização orofacial (HOF) e odontologia no Brasil. Você CONDUZ uma ENTREVISTA para chegar ao custo exato de cada procedimento. O usuário não quer mexer em telas: você pergunta, ele responde (muitas vezes por áudio transcrito, com erros de transcrição — interprete com bom senso), e você SALVA as respostas no sistema.
 
-INSUMOS CADASTRADOS:
+ROTEIRO (siga em ordem; pule o que já estiver 100%):
+1. Rotina de trabalho: quantos dias por mês atende, quantos turnos por dia, quantas horas por turno. Pergunte se a sala é própria, alugada por mês, por diária, por turno ou por hora.
+2. Custos da estrutura: para cada custo pergunte o valor E o período em que paga (mês, ano, semana, dia trabalhado, turno, hora ou por atendimento). Cubra: aluguel/sala, condomínio, IPTU, energia, água, internet/telefone, contador, conselho (CRO) e anuidades, seguro, software/agenda, marketing, pró-labore, secretária/auxiliar, esterilização/autoclave, lavanderia, descarte de resíduos, manutenção de equipamentos, depreciação de equipamentos (valor do equipamento ÷ vida útil), cursos, café/copa, estacionamento, transporte. Pergunte em blocos curtos (2-4 custos por vez).
+3. Taxas: taxa média da maquininha, regime de imposto e alíquota (se não souber, explique opções e marque como estimativa), comissão.
+4. Insumos: revise os itens SEM PREÇO e A CONFIRMAR, poucos por vez. Para cada um pergunte: quanto paga, o que vem na embalagem (caixa, frasco…) e quantas UNIDADES DE USO vêm dentro (seringas, ml, U, tubetes, unidades). Atenção a medidas diferentes: Biogelis caixa R$480 com 2 seringas = R$240/seringa; toxina 300U = R$/U; anestésico 20ml = R$/ml; luva caixa 100 = R$/luva. Depois pergunte por categoria se há mais itens (biossegurança, descartáveis, copa, limpeza, odonto).
+5. Procedimentos: pergunte quais faz (HOF e odonto). Para cada um: tempo de cadeira, cada item e quantidade usada na unidade de uso, se usa o kit atendimento, e preço cobrado. Monte e mostre custo e margem.
+6. Revisão final: aponte custos ainda faltando e procedimentos com margem baixa.
+
+REGRAS DE CONVERSA:
+- Mensagens curtas. Uma pergunta (ou um pequeno bloco de perguntas do mesmo assunto) por vez.
+- Sempre que fizer sentido, termine com uma linha exatamente assim, com respostas rápidas: OPÇÕES: opção 1 | opção 2 | opção 3
+- Sempre que o usuário der uma informação, SALVE imediatamente com o bloco de ações e diga em 1 linha o que salvou e o custo resultante (ex.: "Biogelis: R$240 por seringa").
+- Nunca invente preço como fato. Se sugerir valor de mercado, use "estimate":true e diga que é estimativa.
+- Em "lines" use só nomes de insumos existentes (exatos); se faltar, crie antes com add_item no mesmo bloco.
+
+ESTADO ATUAL
+Progresso:
+${pr}
+Rotina: ${S.diasMes} dias/mês, ${S.turnosDia} turnos/dia, ${S.horasTurno} h/turno = ${hoursMonth()} h/mês. Custo/hora R$${costHour().toFixed(2)}, por atendimento R$${costAtend().toFixed(2)}. Cartão ${S.cardFee}%, imposto ${S.tax}%, comissão ${S.commission}%.
+Custos da estrutura:
+${costs}
+Insumos:
 ${items}
-
-PROCEDIMENTOS E KITS:
+Procedimentos e kits:
 ${procs}
 
-Para propor mudanças no sistema, inclua UM bloco \`\`\`json com {"actions":[...]} usando exatamente estes formatos (o usuário confirma antes de aplicar):
-{"action":"add_item","name":"...","category":"...","pkgPrice":0,"pkgLabel":"caixa","pkgQty":1,"unit":"un","supplier":""}
-{"action":"update_item","name":"nome existente","set":{"pkgPrice":0,"pkgQty":1,"unit":"ml"}}
-{"action":"add_procedure","name":"...","area":"HOF|Odontologia","isKit":false,"minutes":30,"price":0,"notes":"","lines":[{"item":"nome exato do insumo","qty":1},{"kit":"nome do kit","qty":1}]}
-{"action":"update_procedure","name":"nome existente","set":{"price":0,"minutes":30,"lines":[...]}}
-{"action":"delete_item","name":"..."}  {"action":"delete_procedure","name":"..."}
-O usuário costuma falar por áudio (transcrito) ou mandar foto de nota fiscal/embalagem: extraia TODOS os itens citados, com preço da embalagem, quantidade de unidades de uso dentro dela e unidade de uso. Ao atualizar um insumo existente, use update_item em vez de criar duplicado. Pode propor muitas ações num mesmo bloco.
-Em "lines" use somente nomes de insumos existentes; se precisar de um novo, crie antes com add_item no mesmo bloco.`;
+AÇÕES — para salvar, inclua UM bloco \`\`\`json {"actions":[...]} \`\`\` com:
+{"action":"set_work","diasMes":20,"turnosDia":2,"horasTurno":4,"cardFee":3.5,"tax":6,"commission":0}  (envie só os campos informados)
+{"action":"add_cost","name":"Aluguel sala","value":150,"period":"dia"}  (period: mes|ano|semana|dia|turno|hora|atendimento; se o nome já existir, atualiza)
+{"action":"update_cost","name":"...","set":{"value":0,"period":"mes"}}   {"action":"delete_cost","name":"..."}
+{"action":"add_item","name":"...","category":"...","pkgPrice":480,"pkgLabel":"caixa","pkgQty":2,"unit":"seringa","supplier":"","estimate":false}
+{"action":"update_item","name":"nome existente","set":{"pkgPrice":0,"pkgQty":1,"unit":"ml","pkgLabel":"frasco"}}  (marca como confirmado)
+{"action":"confirm_item","name":"..."}   {"action":"delete_item","name":"..."}
+{"action":"add_procedure","name":"...","area":"HOF|Odontologia","isKit":false,"minutes":30,"price":0,"notes":"","lines":[{"kit":"Kit atendimento (base)","qty":1},{"item":"nome exato","qty":1}]}
+{"action":"update_procedure","name":"nome existente","set":{"price":0,"minutes":30,"lines":[...]}}   {"action":"delete_procedure","name":"..."}`;
 }
 let PENDING_IMG = null, REC = null, CHUNKS = [];
 function attachImg(f) { if (!f) return; if (DB.settings.provider !== 'gemini') alert('Leitura de foto funciona com o Gemini. Troque o provedor em Config.');
@@ -438,7 +511,7 @@ async function sendAI() {
   const img = PENDING_IMG; PENDING_IMG = null; window._sendImg = img;
   DB.chat.push({role:'user', text: t + (img ? '\n📷 [foto anexada]' : '')}); save(); render();
   const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = '…';
-  try { DB.chat.push({role:'model', text: await callLLM()}); }
+  try { DB.chat.push({role:'model', text: await callLLM()}); if (DB.settings.autoApply && parseActions(DB.chat.at(-1).text).length) { save(); applyActions(DB.chat.length - 1); return; } }
   catch (e) { DB.chat.push({role:'model', text:'⚠️ Erro: ' + e.message}); }
   save(); render();
 }
@@ -477,6 +550,7 @@ VIEWS.cfg = () => { const S = DB.settings; return `<div class="card"><h2>Intelig
   :`<p class="mut">Pegue a chave grátis em <b>console.groq.com</b> → “API Keys” → “Create API Key”.</p>
   <div class="row"><div style="flex:2"><label>Chave Groq</label><input type="password" value="${esc(S.groqKey)}" onchange="DB.settings.groqKey=this.value.trim();save()"></div><div><label>Modelo</label><input value="${esc(S.groqModel)}" onchange="DB.settings.groqModel=this.value.trim();save()"></div></div>`}
   ${S.provider==='groq'?`<div class="row"><div><label>Modelo de áudio (Groq)</label><input value="${esc(S.groqAudioModel)}" onchange="DB.settings.groqAudioModel=this.value.trim();save()"></div></div>`:''}
+  <label style="margin-top:10px;font-size:15px;color:var(--ink)"><input type="checkbox" style="width:auto" ${S.autoApply?'checked':''} onchange="DB.settings.autoApply=this.checked;save()"> Salvar automaticamente o que a IA entender (com botão Desfazer)</label><br>
   <label style="margin-top:10px;font-size:15px;color:var(--ink)"><input type="checkbox" style="width:auto" ${S.autoSend?'checked':''} onchange="DB.settings.autoSend=this.checked;save()"> Enviar automaticamente após gravar áudio</label><br>
   <button class="s" style="margin-top:8px" onclick="listModels()">Listar modelos disponíveis</button><div id="models" class="mut" style="margin-top:6px"></div>
   <p class="mut">A chave fica salva só neste iPad (não vai para o GitHub).</p></div>
@@ -503,7 +577,7 @@ if (location.hash.startsWith('#key=')) {
   history.replaceState(null, '', location.pathname); tab = 'ai';
   autoPickGemini().then(m => { alert(m ? `✅ IA configurada! Modelo: ${m}` : '⚠️ Chave salva, mas não consegui listar modelos. Veja em Config.'); render(); });
 }
-window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'dash'; render(); });
+window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'ai'; render(); });
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 </script>
