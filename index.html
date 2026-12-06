@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Custo Exato">
+<meta name="theme-color" content="#7a4e8c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Custo Exato — HOF & Odonto</title>
+<style>
+:root{--bg:#f6f4f8;--card:#fff;--ink:#222;--mut:#6b6677;--pri:#7a4e8c;--pri2:#efe6f4;--ok:#2e7d4f;--bad:#b3261e;--warn:#b26a00;--line:#e4dfe9}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 0}
+header h1{margin:0 0 8px;font-size:20px}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav button{background:none;border:0;color:#fff;opacity:.75;padding:10px 14px;font-size:15px;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{opacity:1;border-color:#fff;font-weight:600}
+main{padding:16px;max-width:1200px;margin:auto}
+.card{background:var(--card);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px #0001}
+h2{margin:0 0 12px;font-size:18px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1 1 140px}
+label{display:block;font-size:13px;color:var(--mut)}
+input,select,textarea{width:100%;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink)}
+textarea{min-height:70px}
+button.b{background:var(--pri);color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:15px}
+button.s{background:var(--pri2);color:var(--pri);border:0;border-radius:9px;padding:8px 12px;font-size:14px}
+button.d{background:#fde8e6;color:var(--bad);border:0;border-radius:9px;padding:8px 12px;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:12px;text-transform:uppercase}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow-x:auto}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;background:#fff3e0;color:var(--warn)}
+.pill.ok{background:#e6f4ec;color:var(--ok)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi{background:var(--card);border-radius:14px;padding:14px;box-shadow:0 1px 3px #0001}
+.kpi .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.kpi .l{font-size:13px;color:var(--mut)}
+.bar{height:16px;background:var(--pri2);border-radius:5px;overflow:hidden;display:flex}
+.bar span{display:block;height:100%}
+.mut{color:var(--mut);font-size:13px}
+.pos{color:var(--ok)}.neg{color:var(--bad)}
+.chat{display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto;padding:4px}
+.msg{padding:10px 12px;border-radius:12px;max-width:90%;white-space:pre-wrap}
+.msg.u{align-self:flex-end;background:var(--pri);color:#fff}
+.msg.a{align-self:flex-start;background:var(--pri2)}
+dialog{border:0;border-radius:16px;padding:0;width:min(760px,96vw);max-height:92vh}
+dialog::backdrop{background:#0005}
+dialog .in{padding:18px;overflow-y:auto;max-height:88vh}
+.sticky-tot{position:sticky;bottom:0;background:#fff;padding:10px 0;border-top:1px solid var(--line)}
+@media print{header,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none;break-inside:avoid}main{padding:0}}
+</style>
+</head>
+<body>
+<header class="noprint">
+  <h1>💉 Custo Exato <span style="font-weight:400;font-size:14px;opacity:.8">HOF & Odontologia</span></h1>
+  <nav id="nav"></nav>
+</header>
+<main id="app"></main>
+
+<dialog id="dlg"><div class="in" id="dlgIn"></div></dialog>
+
+<script src="seed.js"></script>
+<script>
+// ===================== Estado / persistência =====================
+const KEY = 'custoexato.v1';
+const uid = () => Math.random().toString(36).slice(2, 10);
+const brl = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', {style:'currency', currency:'BRL', minimumFractionDigits:2, maximumFractionDigits:2});
+const brl4 = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', {style:'currency', currency:'BRL', minimumFractionDigits:2, maximumFractionDigits:4});
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+const pct = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', {maximumFractionDigits:1}) + '%';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function seedDB() {
+  const db = {items:[], procedures:[], fixed:[], settings:{hoursMonth:160, cardFee:3.5, tax:6, commission:0, provider:'gemini', geminiKey:'', geminiModel:'gemini-2.5-flash', groqKey:'', groqModel:'llama-3.3-70b-versatile'}, chat:[], salesMonth:{}};
+  const byName = {};
+  SEED.items.forEach(([name, cat, price, qty, unit, pkg]) => {
+    const it = {id:uid(), name, category:cat, pkgPrice:price, pkgQty:qty, unit, pkgLabel:pkg, supplier:'', stock:0, minStock:0, confirmed:false, notes:'Sugestão inicial — confirmar preço/unidade', updated:Date.now()};
+    db.items.push(it); byName[name] = it.id;
+  });
+  const kit = {id:uid(), name:'Kit atendimento (base)', area:'Kit', isKit:true, minutes:0, price:0, lines:SEED.kit.map(([n,q])=>({type:'item', ref:byName[n], qty:q})), notes:''};
+  db.procedures.push(kit);
+  SEED.procedures.forEach(([name, area, min, lines]) => db.procedures.push({id:uid(), name, area, isKit:false, minutes:min, price:0, notes:'', lines:[{type:'kit', ref:kit.id, qty:1}, ...lines.map(([n,q])=>({type:'item', ref:byName[n], qty:q}))]}));
+  db.fixed = [['Aluguel',0],['Energia',0],['Água',0],['Internet/telefone',0],['Contador',0],['Software/agenda',0],['Pró-labore',0],['Funcionária(o)',0],['Esterilização/autoclave (manutenção)',0],['Marketing',0]].map(([n,v])=>({id:uid(), name:n, value:v}));
+  return db;
+}
+let DB;
+try { DB = JSON.parse(localStorage.getItem(KEY)) || seedDB(); } catch { DB = seedDB(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(DB));
+save();
+if (navigator.storage?.persist) navigator.storage.persist();
+
+// ===================== Cálculos =====================
+const itemById = id => DB.items.find(i => i.id === id);
+const procById = id => DB.procedures.find(p => p.id === id);
+const unitCost = it => it && it.pkgQty > 0 ? it.pkgPrice / it.pkgQty : 0;
+function materialCost(p, depth = 0) {
+  if (!p || depth > 5) return 0;
+  return (p.lines || []).reduce((s, l) => s + lineCost(l, depth), 0);
+}
+function lineCost(l, depth = 0) {
+  if (l.type === 'kit') return materialCost(procById(l.ref), depth + 1) * num(l.qty);
+  return unitCost(itemById(l.ref)) * num(l.qty);
+}
+const fixedMonth = () => DB.fixed.reduce((s, f) => s + num(f.value), 0);
+const costHour = () => DB.settings.hoursMonth > 0 ? fixedMonth() / DB.settings.hoursMonth : 0;
+function analyze(p) {
+  const S = DB.settings;
+  const mat = materialCost(p);
+  const fixo = costHour() * num(p.minutes) / 60;
+  const price = num(p.price);
+  const varFees = price * (num(S.cardFee) + num(S.tax) + num(S.commission)) / 100;
+  const total = mat + fixo + varFees;
+  const profit = price - total;
+  return {mat, fixo, varFees, total, price, profit, margin: price ? profit / price * 100 : 0, markup: mat ? price / mat : 0};
+}
+// uso agregado de itens (explode kits)
+function explode(p, mult = 1, acc = {}, depth = 0) {
+  if (!p || depth > 5) return acc;
+  (p.lines || []).forEach(l => {
+    if (l.type === 'kit') explode(procById(l.ref), mult * num(l.qty), acc, depth + 1);
+    else acc[l.ref] = (acc[l.ref] || 0) + mult * num(l.qty);
+  });
+  return acc;
+}
+
+// ===================== UI base =====================
+const TABS = [['dash','📊 Dashboard'],['items','📦 Insumos'],['procs','🩺 Procedimentos'],['fixed','🏢 Custos fixos'],['doc','📄 Documento'],['ai','🤖 Assistente IA'],['cfg','⚙️ Config']];
+let tab = location.hash.slice(1) || 'dash';
+function renderNav() {
+  document.getElementById('nav').innerHTML = TABS.map(([k, t]) => `<button class="${k===tab?'on':''}" onclick="go('${k}')">${t}</button>`).join('');
+}
+function go(t) { tab = t; location.hash = t; render(); scrollTo(0,0); }
+function render() { renderNav(); document.getElementById('app').innerHTML = (VIEWS[tab] || VIEWS.dash)(); afterRender[tab]?.(); }
+const afterRender = {};
+const dlg = document.getElementById('dlg');
+function openDlg(html) { document.getElementById('dlgIn').innerHTML = html; dlg.showModal(); }
+function closeDlg() { dlg.close(); render(); }
+const cats = () => [...new Set(DB.items.map(i => i.category).filter(Boolean))].sort();
+const UNITS = ['un','ml','g','mg','U','seringa','frasco','ampola','tubete','cápsula','par','pacote','caixa','cm','m','sachê','dose','hora'];
+
+// ===================== Views =====================
+const VIEWS = {};
+let itemFilter = '', itemCat = '';
+
+VIEWS.dash = () => {
+  const procs = DB.procedures.filter(p => !p.isKit).map(p => ({p, a: analyze(p)}));
+  const unconf = DB.items.filter(i => !i.confirmed).length;
+  const lowStock = DB.items.filter(i => i.minStock > 0 && i.stock <= i.minStock);
+  const priced = procs.filter(x => x.a.price > 0);
+  const avgMargin = priced.length ? priced.reduce((s,x)=>s+x.a.margin,0)/priced.length : 0;
+  const maxTot = Math.max(1, ...procs.map(x => Math.max(x.a.total, x.a.price)));
+  // projeção mensal
+  let rev = 0, cost = 0;
+  procs.forEach(({p, a}) => { const q = num(DB.salesMonth[p.id]); rev += q * a.price; cost += q * (a.mat + a.varFees); });
+  const monthProfit = rev - cost - fixedMonth();
+  // itens mais caros por uso
+  const usage = {};
+  procs.forEach(({p}) => { const e = explode(p); for (const id in e) usage[id] = (usage[id]||0) + e[id] * unitCost(itemById(id)) * Math.max(1, num(DB.salesMonth[p.id])); });
+  const topItems = Object.entries(usage).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const topMax = Math.max(1, ...topItems.map(x=>x[1]));
+  return `
+  <div class="kpis">
+    <div class="kpi"><div class="l">Insumos cadastrados</div><div class="v">${DB.items.length}</div><div class="mut">${unconf ? `<span class="pill">${unconf} a confirmar</span>` : '<span class="pill ok">todos confirmados</span>'}</div></div>
+    <div class="kpi"><div class="l">Procedimentos</div><div class="v">${procs.length}</div><div class="mut">${procs.length - priced.length} sem preço de venda</div></div>
+    <div class="kpi"><div class="l">Custo fixo / hora clínica</div><div class="v">${brl(costHour())}</div><div class="mut">${brl(fixedMonth())}/mês ÷ ${DB.settings.hoursMonth}h</div></div>
+    <div class="kpi"><div class="l">Margem média</div><div class="v ${avgMargin>=0?'pos':'neg'}">${pct(avgMargin)}</div><div class="mut">procedimentos com preço</div></div>
+    <div class="kpi"><div class="l">Lucro projetado no mês</div><div class="v ${monthProfit>=0?'pos':'neg'}">${brl(monthProfit)}</div><div class="mut">faturamento ${brl(rev)}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Custo × preço por procedimento</h2>
+    <div class="mut" style="margin-bottom:8px"><span style="color:#7a4e8c">■</span> material &nbsp; <span style="color:#c9a0dc">■</span> custo fixo (tempo) &nbsp; <span style="color:#e0a85a">■</span> taxas/impostos &nbsp; <span style="color:#2e7d4f">■</span> lucro</div>
+    ${procs.map(({p,a}) => `<div style="margin:10px 0"><div class="row" style="justify-content:space-between"><b style="flex:2">${esc(p.name)}</b><span class="mut" style="flex:1;text-align:right">custo ${brl(a.total)} · preço ${brl(a.price)} · <span class="${a.profit>=0?'pos':'neg'}">${a.price?pct(a.margin):'—'}</span></span></div>
+      <div class="bar" style="width:${Math.max(a.total,a.price)/maxTot*100}%">${[[a.mat,'#7a4e8c'],[a.fixo,'#c9a0dc'],[a.varFees,'#e0a85a'],[Math.max(0,a.profit),'#2e7d4f']].map(([v,c])=>`<span style="width:${v/Math.max(a.total,a.price,0.01)*100}%;background:${c}"></span>`).join('')}</div></div>`).join('') || '<p class="mut">Nenhum procedimento ainda.</p>'}
+  </div>
+  <div class="card"><h2>Simulação do mês (quantos atendimentos?)</h2>
+    <div class="tw"><table><tr><th>Procedimento</th><th class="n">Qtd/mês</th><th class="n">Faturamento</th><th class="n">Lucro unit.</th></tr>
+    ${procs.map(({p,a})=>`<tr><td>${esc(p.name)}</td><td class="n" style="width:110px"><input type="number" inputmode="decimal" value="${num(DB.salesMonth[p.id])||''}" onchange="DB.salesMonth['${p.id}']=num(this.value);save();render()"></td><td class="n">${brl(num(DB.salesMonth[p.id])*a.price)}</td><td class="n ${a.profit>=0?'pos':'neg'}">${brl(a.profit)}</td></tr>`).join('')}</table></div>
+    <p class="mut">Lucro do mês = faturamento − material − taxas − custos fixos do mês.</p>
+  </div>
+  <div class="card"><h2>Insumos que mais pesam no custo</h2>
+    ${topItems.map(([id,v])=>`<div style="margin:6px 0"><div class="mut">${esc(itemById(id)?.name)} — ${brl(v)}</div><div class="bar"><span style="width:${v/topMax*100}%;background:#7a4e8c"></span></div></div>`).join('') || '<p class="mut">—</p>'}
+  </div>
+  ${lowStock.length?`<div class="card"><h2>⚠️ Estoque baixo</h2>${lowStock.map(i=>`<div>${esc(i.name)}: ${i.stock} ${esc(i.pkgLabel)} (mín. ${i.minStock})</div>`).join('')}</div>`:''}`;
+};
+
+VIEWS.items = () => {
+  const list = DB.items.filter(i => (!itemCat || i.category === itemCat) && (!itemFilter || (i.name + i.category + i.supplier).toLowerCase().includes(itemFilter.toLowerCase())))
+    .sort((a,b)=> (a.category||'').localeCompare(b.category||'') || a.name.localeCompare(b.name));
+  return `<div class="card"><div class="row">
+    <div style="flex:3"><label>Buscar</label><input id="q" value="${esc(itemFilter)}" oninput="itemFilter=this.value;rerenderItems()"></div>
+    <div><label>Categoria</label><select onchange="itemCat=this.value;render()"><option value="">Todas</option>${cats().map(c=>`<option ${c===itemCat?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+    <div style="flex:0 0 auto"><button class="b" onclick="editItem()">+ Novo insumo</button></div></div>
+    <p class="mut">Custo por uso = preço da embalagem ÷ quantidade de unidades de uso dentro dela. Ex.: Biogelis caixa R$480 com 2 seringas → R$240/seringa.</p></div>
+  <div class="card tw" id="itemsTbl">${itemsTable(list)}</div>`;
+};
+function itemsTable(list){
+  return `<table><tr><th>Insumo</th><th>Categoria</th><th class="n">Embalagem</th><th class="n">Contém</th><th class="n">Custo por uso</th><th class="n">Estoque</th><th></th></tr>
+  ${list.map(i=>`<tr onclick="editItem('${i.id}')" style="cursor:pointer"><td><b>${esc(i.name)}</b><br>${i.confirmed?'<span class="pill ok">confirmado</span>':'<span class="pill">a confirmar</span>'}</td><td>${esc(i.category)}</td><td class="n">${brl(i.pkgPrice)}<div class="mut">${esc(i.pkgLabel)}</div></td><td class="n">${i.pkgQty} ${esc(i.unit)}</td><td class="n"><b>${brl4(unitCost(i))}</b><div class="mut">/${esc(i.unit)}</div></td><td class="n">${i.stock||0}</td><td>›</td></tr>`).join('')}</table>`;
+}
+function rerenderItems(){ const list = DB.items.filter(i => (!itemCat || i.category === itemCat) && (!itemFilter || (i.name + i.category + i.supplier).toLowerCase().includes(itemFilter.toLowerCase()))).sort((a,b)=>(a.category||'').localeCompare(b.category||'')||a.name.localeCompare(b.name)); document.getElementById('itemsTbl').innerHTML = itemsTable(list); }
+
+function editItem(id) {
+  const i = id ? itemById(id) : {id:'', name:'', category:'', pkgPrice:0, pkgQty:1, unit:'un', pkgLabel:'unidade', supplier:'', stock:0, minStock:0, confirmed:true, notes:''};
+  openDlg(`<h2>${id?'Editar':'Novo'} insumo</h2>
+  <div class="row"><div style="flex:2"><label>Nome</label><input id="f_name" value="${esc(i.name)}"></div>
+  <div><label>Categoria</label><input id="f_cat" list="catl" value="${esc(i.category)}"><datalist id="catl">${cats().map(c=>`<option>${esc(c)}</option>`).join('')}</datalist></div></div>
+  <h3 style="font-size:15px;margin:14px 0 6px">Como você compra</h3>
+  <div class="row"><div><label>Preço pago (R$)</label><input id="f_price" inputmode="decimal" value="${i.pkgPrice}" oninput="calcPrev()"></div>
+  <div><label>Embalagem (caixa, frasco…)</label><input id="f_pkg" value="${esc(i.pkgLabel)}"></div></div>
+  <h3 style="font-size:15px;margin:14px 0 6px">Como você usa</h3>
+  <div class="row"><div><label>Quantidade de uso na embalagem</label><input id="f_qty" inputmode="decimal" value="${i.pkgQty}" oninput="calcPrev()"></div>
+  <div><label>Unidade de uso</label><input id="f_unit" list="unl" value="${esc(i.unit)}" oninput="calcPrev()"><datalist id="unl">${UNITS.map(u=>`<option>${u}</option>`).join('')}</datalist></div></div>
+  <p id="prev" style="font-size:17px"></p>
+  <div class="row"><div><label>Fornecedor</label><input id="f_sup" value="${esc(i.supplier)}"></div>
+  <div><label>Estoque (embalagens)</label><input id="f_stock" inputmode="decimal" value="${i.stock||0}"></div>
+  <div><label>Estoque mínimo</label><input id="f_min" inputmode="decimal" value="${i.minStock||0}"></div></div>
+  <label style="margin-top:10px">Observações</label><textarea id="f_notes">${esc(i.notes)}</textarea>
+  <label style="margin-top:10px;font-size:15px;color:var(--ink)"><input type="checkbox" id="f_conf" style="width:auto" ${i.confirmed?'checked':''}> Preço e unidade confirmados</label>
+  <div class="row" style="margin-top:14px"><button class="b" onclick="saveItem('${i.id}')">Salvar</button>${id?`<button class="s" onclick="dupItem('${id}')">Duplicar</button><button class="d" onclick="delItem('${id}')">Excluir</button>`:''}<button class="s" onclick="closeDlg()">Cancelar</button></div>`);
+  calcPrev();
+}
+function calcPrev(){ const p=num(f_price.value), q=num(f_qty.value); document.getElementById('prev').innerHTML = `Custo por uso: <b>${brl4(q>0?p/q:0)}</b> por ${esc(f_unit.value)}`; }
+function saveItem(id) {
+  const data = {name:f_name.value.trim(), category:f_cat.value.trim(), pkgPrice:num(f_price.value), pkgQty:num(f_qty.value)||1, unit:f_unit.value.trim()||'un', pkgLabel:f_pkg.value.trim(), supplier:f_sup.value.trim(), stock:num(f_stock.value), minStock:num(f_min.value), notes:f_notes.value, confirmed:f_conf.checked, updated:Date.now()};
+  if (!data.name) return alert('Informe o nome');
+  if (id) Object.assign(itemById(id), data); else DB.items.push({id:uid(), ...data});
+  save(); closeDlg();
+}
+function dupItem(id){ const c = {...itemById(id), id:uid(), name:itemById(id).name+' (cópia)'}; DB.items.push(c); save(); editItem(c.id); }
+function delItem(id) {
+  const used = DB.procedures.filter(p => p.lines.some(l => l.type==='item' && l.ref===id));
+  if (!confirm(used.length ? `Usado em: ${used.map(p=>p.name).join(', ')}.\nExcluir mesmo assim (será removido desses procedimentos)?` : 'Excluir insumo?')) return;
+  DB.items = DB.items.filter(i => i.id !== id);
+  DB.procedures.forEach(p => p.lines = p.lines.filter(l => !(l.type==='item' && l.ref===id)));
+  save(); closeDlg();
+}
+
+VIEWS.procs = () => {
+  const groups = {};
+  DB.procedures.forEach(p => (groups[p.isKit ? 'Kits (compartilhados)' : (p.area || 'Outros')] ||= []).push(p));
+  return `<div class="card"><div class="row"><div><p class="mut" style="margin:0">Kits são conjuntos reutilizáveis (ex.: kit atendimento, kit biossegurança) que entram em vários procedimentos.</p></div>
+  <div style="flex:0 0 auto"><button class="s" onclick="editProc(null,true)">+ Kit</button> <button class="b" onclick="editProc()">+ Procedimento</button></div></div></div>
+  ${Object.entries(groups).sort().map(([g, ps]) => `<div class="card"><h2>${esc(g)}</h2><div class="tw"><table><tr><th>Nome</th><th class="n">Material</th><th class="n">Custo total</th><th class="n">Preço</th><th class="n">Lucro</th><th class="n">Margem</th></tr>
+  ${ps.map(p => { const a = analyze(p); return `<tr onclick="editProc('${p.id}')" style="cursor:pointer"><td><b>${esc(p.name)}</b><div class="mut">${p.lines.length} itens${p.minutes?` · ${p.minutes} min`:''}</div></td><td class="n">${brl(a.mat)}</td><td class="n">${p.isKit?'—':brl(a.total)}</td><td class="n">${p.isKit?'—':brl(a.price)}</td><td class="n ${a.profit>=0?'pos':'neg'}">${p.isKit?'—':brl(a.profit)}</td><td class="n">${p.isKit||!a.price?'—':pct(a.margin)}</td></tr>`; }).join('')}</table></div></div>`).join('')}`;
+};
+
+let EP; // procedimento em edição (cópia)
+function editProc(id, kit) {
+  EP = id ? JSON.parse(JSON.stringify(procById(id))) : {id:'', name:'', area: kit?'Kit':'HOF', isKit:!!kit, minutes:kit?0:30, price:0, notes:'', lines:[]};
+  drawProc();
+}
+function drawProc() {
+  const p = EP, a = analyze(p);
+  const kits = DB.procedures.filter(k => k.isKit && k.id !== p.id);
+  openDlg(`<h2>${p.id?'Editar':'Novo'} ${p.isKit?'kit':'procedimento'}</h2>
+  <div class="row"><div style="flex:2"><label>Nome</label><input value="${esc(p.name)}" onchange="EP.name=this.value"></div>
+  ${p.isKit?'':`<div><label>Área</label><input list="areal" value="${esc(p.area)}" onchange="EP.area=this.value"><datalist id="areal"><option>HOF</option><option>Odontologia</option><option>Estética</option></datalist></div>`}</div>
+  ${p.isKit?'':`<div class="row"><div><label>Tempo de cadeira (min)</label><input inputmode="decimal" value="${p.minutes}" onchange="EP.minutes=num(this.value);drawProc()"></div>
+  <div><label>Preço cobrado (R$)</label><input inputmode="decimal" value="${p.price}" onchange="EP.price=num(this.value);drawProc()"></div></div>`}
+  <h3 style="font-size:15px;margin:16px 0 6px">Itens utilizados</h3>
+  <div class="tw"><table><tr><th>Item</th><th class="n">Qtd usada</th><th class="n">Custo</th><th></th></tr>
+  ${p.lines.map((l, ix) => { const it = l.type==='kit' ? procById(l.ref) : itemById(l.ref);
+    const u = l.type==='kit' ? 'kit' : it?.unit;
+    return `<tr><td>${l.type==='kit'?'🧰 ':''}${esc(it?.name || '(removido)')}${l.type==='item'?`<div class="mut">${brl4(unitCost(it))}/${esc(u)}</div>`:''}</td>
+    <td class="n" style="width:130px"><input inputmode="decimal" value="${l.qty}" onchange="EP.lines[${ix}].qty=num(this.value);drawProc()"><div class="mut">${esc(u)}</div></td>
+    <td class="n">${brl4(lineCost(l))}</td><td><button class="d" onclick="EP.lines.splice(${ix},1);drawProc()">✕</button></td></tr>`; }).join('')}</table></div>
+  <div class="row" style="margin-top:8px"><div style="flex:3"><label>Adicionar insumo</label><input id="addq" list="iteml" placeholder="Digite para buscar…" onchange="addLine(this.value)"><datalist id="iteml">${DB.items.map(i=>`<option value="${esc(i.name)}">${esc(i.category)} · ${brl4(unitCost(i))}/${esc(i.unit)}</option>`).join('')}</datalist></div>
+  ${kits.length?`<div><label>Adicionar kit</label><select onchange="if(this.value){EP.lines.push({type:'kit',ref:this.value,qty:1});drawProc()}"><option value="">—</option>${kits.map(k=>`<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select></div>`:''}</div>
+  <label style="margin-top:10px">Observações / protocolo</label><textarea onchange="EP.notes=this.value">${esc(p.notes)}</textarea>
+  <div class="sticky-tot">
+   <div class="row"><div><div class="mut">Material</div><b>${brl(a.mat)}</b></div>${p.isKit?'':`<div><div class="mut">Custo fixo (tempo)</div><b>${brl(a.fixo)}</b></div><div><div class="mut">Taxas/impostos</div><b>${brl(a.varFees)}</b></div><div><div class="mut">Custo total</div><b>${brl(a.total)}</b></div><div><div class="mut">Lucro</div><b class="${a.profit>=0?'pos':'neg'}">${brl(a.profit)} ${a.price?'('+pct(a.margin)+')':''}</b></div>`}</div>
+   <div class="row" style="margin-top:10px"><button class="b" onclick="saveProc()">Salvar</button>${p.id?`<button class="s" onclick="EP.id='';EP.name+=' (cópia)';drawProc()">Duplicar</button><button class="d" onclick="delProc('${p.id}')">Excluir</button>`:''}<button class="s" onclick="closeDlg()">Cancelar</button></div></div>`);
+}
+function addLine(name) {
+  const it = DB.items.find(i => i.name === name); if (!it) return;
+  EP.lines.push({type:'item', ref:it.id, qty:1}); drawProc();
+}
+function saveProc() {
+  if (!EP.name.trim()) return alert('Informe o nome');
+  if (EP.id) Object.assign(procById(EP.id), EP); else { EP.id = uid(); DB.procedures.push(EP); }
+  save(); closeDlg();
+}
+function delProc(id) {
+  if (!confirm('Excluir?')) return;
+  DB.procedures = DB.procedures.filter(p => p.id !== id);
+  DB.procedures.forEach(p => p.lines = p.lines.filter(l => !(l.type==='kit' && l.ref===id)));
+  save(); closeDlg();
+}
+
+VIEWS.fixed = () => `<div class="card"><h2>Custos fixos mensais</h2>
+  <p class="mut">Tudo que você paga todo mês independente de atender. Vira um custo por hora de cadeira, somado a cada procedimento conforme o tempo.</p>
+  <table>${DB.fixed.map((f,ix)=>`<tr><td><input value="${esc(f.name)}" onchange="DB.fixed[${ix}].name=this.value;save()"></td><td style="width:160px"><input inputmode="decimal" value="${f.value}" onchange="DB.fixed[${ix}].value=num(this.value);save();render()"></td><td style="width:50px"><button class="d" onclick="DB.fixed.splice(${ix},1);save();render()">✕</button></td></tr>`).join('')}
+  <tr><td><b>Total</b></td><td class="n"><b>${brl(fixedMonth())}</b></td><td></td></tr></table>
+  <button class="s" style="margin-top:10px" onclick="DB.fixed.push({id:uid(),name:'Novo custo',value:0});save();render()">+ Adicionar</button></div>
+  <div class="card"><h2>Parâmetros</h2><div class="row">
+  <div><label>Horas clínicas/mês</label><input inputmode="decimal" value="${DB.settings.hoursMonth}" onchange="DB.settings.hoursMonth=num(this.value);save();render()"></div>
+  <div><label>Taxa cartão (%)</label><input inputmode="decimal" value="${DB.settings.cardFee}" onchange="DB.settings.cardFee=num(this.value);save();render()"></div>
+  <div><label>Impostos (%)</label><input inputmode="decimal" value="${DB.settings.tax}" onchange="DB.settings.tax=num(this.value);save();render()"></div>
+  <div><label>Comissão (%)</label><input inputmode="decimal" value="${DB.settings.commission}" onchange="DB.settings.commission=num(this.value);save();render()"></div></div>
+  <p>Custo por hora: <b>${brl(costHour())}</b> · por minuto: <b>${brl4(costHour()/60)}</b></p>
+  <p class="mut">Valores de taxa/imposto são exemplo — confirme com seu contador e sua maquininha.</p></div>`;
+
+VIEWS.doc = () => {
+  const procs = DB.procedures.filter(p => !p.isKit).sort((a,b)=>(a.area||'').localeCompare(b.area||'')||a.name.localeCompare(b.name));
+  const kits = DB.procedures.filter(p => p.isKit);
+  const tableLines = p => `<table><tr><th>Item</th><th class="n">Qtd</th><th class="n">Custo unit.</th><th class="n">Subtotal</th></tr>${p.lines.map(l=>{const it=l.type==='kit'?procById(l.ref):itemById(l.ref);return `<tr><td>${l.type==='kit'?'🧰 ':''}${esc(it?.name)}</td><td class="n">${l.qty} ${l.type==='kit'?'kit':esc(it?.unit)}</td><td class="n">${l.type==='kit'?brl(materialCost(it)):brl4(unitCost(it))}</td><td class="n">${brl(lineCost(l))}</td></tr>`}).join('')}</table>`;
+  return `<div class="card noprint row"><div><p class="mut" style="margin:0">Documento único com todos os procedimentos, insumos e custos. Use “Imprimir” → “Salvar em PDF” no iPad.</p></div><div style="flex:0 0 auto"><button class="b" onclick="print()">🖨️ Imprimir / PDF</button></div></div>
+  <div class="card"><h1 style="margin:0">Manual de Procedimentos e Custos</h1><div class="mut">Gerado em ${new Date().toLocaleDateString('pt-BR')} · custo fixo/hora ${brl(costHour())} · taxas ${pct(num(DB.settings.cardFee)+num(DB.settings.tax)+num(DB.settings.commission))}</div></div>
+  ${procs.map(p=>{const a=analyze(p);return `<div class="card"><h2>${esc(p.name)} <span class="mut">· ${esc(p.area)} · ${p.minutes} min</span></h2>${tableLines(p)}
+   <p><b>Material:</b> ${brl(a.mat)} · <b>Fixo:</b> ${brl(a.fixo)} · <b>Taxas:</b> ${brl(a.varFees)} · <b>Custo total:</b> ${brl(a.total)} · <b>Preço:</b> ${brl(a.price)} · <b>Lucro:</b> ${brl(a.profit)} ${a.price?'('+pct(a.margin)+')':''}</p>
+   ${p.notes?`<p style="white-space:pre-wrap"><b>Protocolo/observações:</b> ${esc(p.notes)}</p>`:''}</div>`}).join('')}
+  ${kits.map(k=>`<div class="card"><h2>🧰 ${esc(k.name)} — ${brl(materialCost(k))}</h2>${tableLines(k)}</div>`).join('')}
+  <div class="card"><h2>Tabela de insumos</h2><table><tr><th>Insumo</th><th>Embalagem</th><th class="n">Preço</th><th class="n">Custo/uso</th></tr>${[...DB.items].sort((a,b)=>a.name.localeCompare(b.name)).map(i=>`<tr><td>${esc(i.name)} ${i.confirmed?'':'<span class="pill">a confirmar</span>'}</td><td>${esc(i.pkgLabel)} c/ ${i.pkgQty} ${esc(i.unit)}</td><td class="n">${brl(i.pkgPrice)}</td><td class="n">${brl4(unitCost(i))}/${esc(i.unit)}</td></tr>`).join('')}</table></div>`;
+};
+
+// ===================== Assistente IA =====================
+VIEWS.ai = () => {
+  const S = DB.settings, key = S.provider==='groq'?S.groqKey:S.geminiKey;
+  return `<div class="card">${key?'':`<p class="neg">Configure a chave da API em ⚙️ Config primeiro.</p>`}
+  <p class="mut" style="margin-top:0">O assistente vê seus insumos e procedimentos. Ele pode sugerir/cadastrar itens, montar procedimentos, conferir custos, sugerir preço. Ações propostas aparecem com botão “Aplicar” — nada muda sem você confirmar. Preços sugeridos pela IA podem estar errados: confirme sempre.</p>
+  <div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}</div>
+  <div class="row" style="margin-top:10px"><div style="flex:5"><textarea id="ask" placeholder="Ex.: Monte o procedimento 'Restauração resina classe II' com os itens que eu já tenho; ou: Cadastre 'Resina Z350 4g' a R$ 90"></textarea></div>
+  <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px"><button class="b" id="sendBtn" onclick="sendAI()">Enviar</button><button class="s" onclick="if(confirm('Limpar conversa?')){DB.chat=[];save();render()}">Limpar</button></div></div></div>`;
+};
+afterRender.ai = () => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight; };
+function msgHtml(m, ix) {
+  if (m.role === 'user') return `<div class="msg u">${esc(m.text)}</div>`;
+  const acts = parseActions(m.text);
+  const clean = m.text.replace(/```json[\s\S]*?```/g, '').trim();
+  return `<div class="msg a">${esc(clean)}${acts.length?`<div style="margin-top:8px;padding:8px;background:#fff;border-radius:8px"><b>Ações propostas (${acts.length}):</b><ul style="margin:6px 0;padding-left:18px">${acts.map(a=>`<li>${esc(describeAction(a))}</li>`).join('')}</ul>${m.applied?'<span class="pill ok">aplicado</span>':`<button class="b" onclick="applyActions(${ix})">Aplicar</button>`}</div>`:''}</div>`;
+}
+function parseActions(text) {
+  const out = [];
+  for (const m of text.matchAll(/```json\s*([\s\S]*?)```/g)) { try { const j = JSON.parse(m[1]); out.push(...(Array.isArray(j) ? j : (j.actions || [j]))); } catch {} }
+  return out.filter(a => a && a.action);
+}
+function describeAction(a) {
+  if (a.action === 'add_item') return `Novo insumo: ${a.name} — ${brl(num(a.pkgPrice))} (${a.pkgLabel||'emb.'} com ${a.pkgQty} ${a.unit})`;
+  if (a.action === 'update_item') return `Atualizar insumo "${a.name}": ${Object.entries(a.set||{}).map(([k,v])=>k+'='+v).join(', ')}`;
+  if (a.action === 'add_procedure') return `Novo ${a.isKit?'kit':'procedimento'}: ${a.name} (${(a.lines||[]).length} itens${a.price?', preço '+brl(num(a.price)):''})`;
+  if (a.action === 'update_procedure') return `Atualizar procedimento "${a.name}": ${Object.keys(a.set||{}).join(', ')}`;
+  return JSON.stringify(a);
+}
+const findItem = n => DB.items.find(i => i.name.toLowerCase() === String(n).toLowerCase()) || DB.items.find(i => i.name.toLowerCase().includes(String(n).toLowerCase()));
+const findProc = n => DB.procedures.find(p => p.name.toLowerCase() === String(n).toLowerCase());
+function toLines(lines) {
+  const missing = [];
+  const out = (lines||[]).map(l => {
+    const k = findProc(l.kit || l.name); if (l.kit && k) return {type:'kit', ref:k.id, qty:num(l.qty)||1};
+    const it = findItem(l.item || l.name); if (!it) { missing.push(l.item || l.name); return null; }
+    return {type:'item', ref:it.id, qty:num(l.qty)};
+  }).filter(Boolean);
+  return {out, missing};
+}
+function applyActions(ix) {
+  const acts = parseActions(DB.chat[ix].text); const warn = [];
+  for (const a of acts) {
+    if (a.action === 'add_item') DB.items.push({id:uid(), name:a.name, category:a.category||'', pkgPrice:num(a.pkgPrice), pkgQty:num(a.pkgQty)||1, unit:a.unit||'un', pkgLabel:a.pkgLabel||'', supplier:a.supplier||'', stock:0, minStock:0, confirmed:false, notes:'Criado pela IA — confirmar', updated:Date.now()});
+    else if (a.action === 'update_item') { const it = findItem(a.name); if (it) { const s = a.set||{}; ['pkgPrice','pkgQty','stock','minStock'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(it, s, {confirmed:false, updated:Date.now()}); } else warn.push('Insumo não encontrado: '+a.name); }
+    else if (a.action === 'add_procedure') { const {out, missing} = toLines(a.lines); missing.forEach(m=>warn.push('Item não encontrado: '+m)); DB.procedures.push({id:uid(), name:a.name, area:a.isKit?'Kit':(a.area||'HOF'), isKit:!!a.isKit, minutes:num(a.minutes), price:num(a.price), notes:a.notes||'', lines:out}); }
+    else if (a.action === 'update_procedure') { const p = findProc(a.name); if (!p) { warn.push('Procedimento não encontrado: '+a.name); continue; } const s = {...(a.set||{})}; if (s.lines) { const r = toLines(s.lines); s.lines = r.out; r.missing.forEach(m=>warn.push('Item não encontrado: '+m)); } ['minutes','price'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(p, s); }
+  }
+  DB.chat[ix].applied = true; save(); render();
+  if (warn.length) alert(warn.join('\n'));
+}
+function systemPrompt() {
+  const items = DB.items.map(i => `${i.name} | cat:${i.category} | ${i.pkgPrice} R$ por ${i.pkgLabel} com ${i.pkgQty} ${i.unit} | custo/uso ${unitCost(i).toFixed(4)} R$/${i.unit}${i.confirmed?'':' | NÃO CONFIRMADO'}`).join('\n');
+  const procs = DB.procedures.map(p => { const a = analyze(p); return `${p.isKit?'[KIT] ':''}${p.name} | área ${p.area} | ${p.minutes}min | preço ${p.price} | material ${a.mat.toFixed(2)} | custo total ${a.total.toFixed(2)} | itens: ${p.lines.map(l=>{const x=l.type==='kit'?procById(l.ref):itemById(l.ref);return (l.type==='kit'?'kit ':'')+(x?.name)+' x'+l.qty}).join('; ')}`; }).join('\n');
+  return `Você é assistente de gestão de custos de uma clínica de harmonização orofacial (HOF) e odontologia, no Brasil. Responda em português, direto e objetivo.
+Objetivo: chegar ao custo EXATO de cada procedimento. Cada insumo tem preço da embalagem e quantas unidades de uso ela contém (ex.: caixa Biogelis R$480 com 2 seringas = R$240/seringa; Dysport 300U = R$3/U). Quantidades nos procedimentos são SEMPRE na unidade de uso do insumo.
+Nunca invente preços como se fossem fatos: quando sugerir preço de mercado, diga que é estimativa a confirmar. Se faltar informação, pergunte.
+Parâmetros: custo fixo/mês ${fixedMonth().toFixed(2)}; horas/mês ${DB.settings.hoursMonth}; custo/hora ${costHour().toFixed(2)}; cartão ${DB.settings.cardFee}%; impostos ${DB.settings.tax}%; comissão ${DB.settings.commission}%.
+
+INSUMOS CADASTRADOS:
+${items}
+
+PROCEDIMENTOS E KITS:
+${procs}
+
+Para propor mudanças no sistema, inclua UM bloco \`\`\`json com {"actions":[...]} usando exatamente estes formatos (o usuário confirma antes de aplicar):
+{"action":"add_item","name":"...","category":"...","pkgPrice":0,"pkgLabel":"caixa","pkgQty":1,"unit":"un","supplier":""}
+{"action":"update_item","name":"nome existente","set":{"pkgPrice":0,"pkgQty":1,"unit":"ml"}}
+{"action":"add_procedure","name":"...","area":"HOF|Odontologia","isKit":false,"minutes":30,"price":0,"notes":"","lines":[{"item":"nome exato do insumo","qty":1},{"kit":"nome do kit","qty":1}]}
+{"action":"update_procedure","name":"nome existente","set":{"price":0,"minutes":30,"lines":[...]}}
+Em "lines" use somente nomes de insumos existentes; se precisar de um novo, crie antes com add_item no mesmo bloco.`;
+}
+async function sendAI() {
+  const t = ask.value.trim(); if (!t) return;
+  DB.chat.push({role:'user', text:t}); save(); render();
+  const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = '…';
+  try { DB.chat.push({role:'model', text: await callLLM()}); }
+  catch (e) { DB.chat.push({role:'model', text:'⚠️ Erro: ' + e.message}); }
+  save(); render();
+}
+async function callLLM() {
+  const S = DB.settings, hist = DB.chat.slice(-20).filter(m => !m.text.startsWith('⚠️'));
+  if (S.provider === 'groq') {
+    if (!S.groqKey) throw new Error('sem chave Groq');
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+S.groqKey},
+      body: JSON.stringify({model:S.groqModel, temperature:0.3, messages:[{role:'system', content:systemPrompt()}, ...hist.map(m=>({role:m.role==='user'?'user':'assistant', content:m.text}))]})});
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
+    return j.choices[0].message.content;
+  }
+  if (!S.geminiKey) throw new Error('sem chave Gemini');
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.geminiModel)}:generateContent`, {method:'POST', headers:{'Content-Type':'application/json', 'x-goog-api-key':S.geminiKey},
+    body: JSON.stringify({systemInstruction:{parts:[{text:systemPrompt()}]}, generationConfig:{temperature:0.3}, contents: hist.map(m=>({role:m.role==='user'?'user':'model', parts:[{text:m.text}]}))})});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
+  return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '(sem resposta)';
+}
+async function listModels() {
+  const S = DB.settings, out = document.getElementById('models'); out.textContent = 'Carregando…';
+  try {
+    let names;
+    if (S.provider === 'groq') { const r = await fetch('https://api.groq.com/openai/v1/models', {headers:{Authorization:'Bearer '+S.groqKey}}); const j = await r.json(); if (!r.ok) throw new Error(j.error?.message); names = j.data.map(m=>m.id); }
+    else { const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {headers:{'x-goog-api-key':S.geminiKey}}); const j = await r.json(); if (!r.ok) throw new Error(j.error?.message); names = j.models.filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/','')); }
+    out.innerHTML = 'Toque para usar: ' + names.sort().map(n=>`<button class="s" style="margin:3px" onclick="DB.settings.${S.provider}Model='${esc(n)}';save();render()">${esc(n)}</button>`).join('');
+  } catch (e) { out.textContent = 'Erro: ' + e.message; }
+}
+
+// ===================== Config / backup =====================
+VIEWS.cfg = () => { const S = DB.settings; return `<div class="card"><h2>Inteligência artificial (gratuita)</h2>
+  <div class="row"><div><label>Provedor</label><select onchange="DB.settings.provider=this.value;save();render()"><option value="gemini" ${S.provider==='gemini'?'selected':''}>Google Gemini</option><option value="groq" ${S.provider==='groq'?'selected':''}>Groq</option></select></div></div>
+  ${S.provider==='gemini'?`<p class="mut">Pegue a chave grátis em <b>aistudio.google.com</b> → “Get API key” → “Create API key”.</p>
+  <div class="row"><div style="flex:2"><label>Chave Gemini</label><input type="password" value="${esc(S.geminiKey)}" onchange="DB.settings.geminiKey=this.value.trim();save()"></div><div><label>Modelo</label><input value="${esc(S.geminiModel)}" onchange="DB.settings.geminiModel=this.value.trim();save()"></div></div>`
+  :`<p class="mut">Pegue a chave grátis em <b>console.groq.com</b> → “API Keys” → “Create API Key”.</p>
+  <div class="row"><div style="flex:2"><label>Chave Groq</label><input type="password" value="${esc(S.groqKey)}" onchange="DB.settings.groqKey=this.value.trim();save()"></div><div><label>Modelo</label><input value="${esc(S.groqModel)}" onchange="DB.settings.groqModel=this.value.trim();save()"></div></div>`}
+  <button class="s" style="margin-top:8px" onclick="listModels()">Listar modelos disponíveis</button><div id="models" class="mut" style="margin-top:6px"></div>
+  <p class="mut">A chave fica salva só neste iPad (não vai para o GitHub).</p></div>
+  <div class="card"><h2>Backup</h2><p class="mut">Os dados ficam no navegador deste iPad. Faça backup com frequência (Arquivos/iCloud).</p>
+  <div class="row"><button class="b" onclick="exportJSON()">⬇️ Exportar backup</button><label class="s" style="text-align:center;padding:10px;background:var(--pri2);border-radius:9px;color:var(--pri)">⬆️ Importar backup<input type="file" accept=".json,application/json" style="display:none" onchange="importJSON(this.files[0])"></label>
+  <button class="s" onclick="exportCSV()">Exportar insumos CSV</button><button class="d" onclick="if(confirm('Apagar TUDO e voltar aos dados iniciais?')){localStorage.removeItem(KEY);location.reload()}">Resetar</button></div></div>`; };
+function download(name, data, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], {type})); a.download = name; a.click(); }
+function exportJSON() { const c = JSON.parse(JSON.stringify(DB)); c.settings.geminiKey = ''; c.settings.groqKey = ''; download(`custoexato-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(c, null, 1), 'application/json'); }
+function exportCSV() { const rows = [['Insumo','Categoria','Embalagem','Preço','Qtd uso','Unidade','Custo por uso','Confirmado']].concat(DB.items.map(i=>[i.name,i.category,i.pkgLabel,i.pkgPrice,i.pkgQty,i.unit,unitCost(i).toFixed(4),i.confirmed?'sim':'não'])); download('insumos.csv', '﻿'+rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n'), 'text/csv'); }
+function importJSON(f) { if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.items || !d.procedures) return alert('Arquivo inválido'); if (!confirm('Substituir dados atuais pelo backup?')) return; const keys = {geminiKey:DB.settings.geminiKey, groqKey:DB.settings.groqKey}; DB = d; Object.assign(DB.settings, keys); save(); render(); alert('Importado!'); }).catch(e => alert('Erro: '+e.message)); }
+
+window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'dash'; render(); });
+render();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
