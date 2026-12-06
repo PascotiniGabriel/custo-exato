@@ -77,7 +77,7 @@ const pct = v => (isFinite(v) ? v : 0).toLocaleString('pt-BR', {maximumFractionD
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function seedDB() {
-  const db = {items:[], procedures:[], fixed:[], settings:{hoursMonth:160, cardFee:3.5, tax:6, commission:0, provider:'gemini', geminiKey:'', geminiModel:'gemini-2.5-flash', groqKey:'', groqModel:'llama-3.3-70b-versatile'}, chat:[], salesMonth:{}};
+  const db = {items:[], procedures:[], fixed:[], settings:{hoursMonth:160, cardFee:3.5, tax:6, commission:0, provider:'gemini', geminiKey:'', geminiModel:'gemini-2.5-flash', groqKey:'', groqModel:'llama-3.3-70b-versatile', groqAudioModel:'whisper-large-v3-turbo', autoSend:true}, chat:[], salesMonth:{}};
   const byName = {};
   SEED.items.forEach(([name, cat, price, qty, unit, pkg]) => {
     const it = {id:uid(), name, category:cat, pkgPrice:price, pkgQty:qty, unit, pkgLabel:pkg, supplier:'', stock:0, minStock:0, confirmed:false, notes:'Sugestão inicial — confirmar preço/unidade', updated:Date.now()};
@@ -91,6 +91,7 @@ function seedDB() {
 }
 let DB;
 try { DB = JSON.parse(localStorage.getItem(KEY)) || seedDB(); } catch { DB = seedDB(); }
+DB.settings = {...seedDB().settings, ...DB.settings};
 const save = () => localStorage.setItem(KEY, JSON.stringify(DB));
 save();
 if (navigator.storage?.persist) navigator.storage.persist();
@@ -151,6 +152,7 @@ let itemFilter = '', itemCat = '';
 VIEWS.dash = () => {
   const procs = DB.procedures.filter(p => !p.isKit).map(p => ({p, a: analyze(p)}));
   const unconf = DB.items.filter(i => !i.confirmed).length;
+  const zeroPrice = DB.items.filter(i => !i.pkgPrice);
   const lowStock = DB.items.filter(i => i.minStock > 0 && i.stock <= i.minStock);
   const priced = procs.filter(x => x.a.price > 0);
   const avgMargin = priced.length ? priced.reduce((s,x)=>s+x.a.margin,0)/priced.length : 0;
@@ -185,6 +187,7 @@ VIEWS.dash = () => {
   <div class="card"><h2>Insumos que mais pesam no custo</h2>
     ${topItems.map(([id,v])=>`<div style="margin:6px 0"><div class="mut">${esc(itemById(id)?.name)} — ${brl(v)}</div><div class="bar"><span style="width:${v/topMax*100}%;background:#7a4e8c"></span></div></div>`).join('') || '<p class="mut">—</p>'}
   </div>
+  ${zeroPrice.length?`<div class="card"><h2>💲 Insumos sem preço (${zeroPrice.length})</h2><p class="mut">Procedimentos que usam estes itens estão com custo subestimado.</p>${zeroPrice.map(i=>`<button class="s" style="margin:3px" onclick="go('items');editItem('${i.id}')">${esc(i.name)}</button>`).join('')}</div>`:''}
   ${lowStock.length?`<div class="card"><h2>⚠️ Estoque baixo</h2>${lowStock.map(i=>`<div>${esc(i.name)}: ${i.stock} ${esc(i.pkgLabel)} (mín. ${i.minStock})</div>`).join('')}</div>`:''}`;
 };
 
@@ -219,6 +222,7 @@ function editItem(id) {
   <div class="row"><div><label>Fornecedor</label><input id="f_sup" value="${esc(i.supplier)}"></div>
   <div><label>Estoque (embalagens)</label><input id="f_stock" inputmode="decimal" value="${i.stock||0}"></div>
   <div><label>Estoque mínimo</label><input id="f_min" inputmode="decimal" value="${i.minStock||0}"></div></div>
+  ${(i.history||[]).length?`<details style="margin-top:10px"><summary class="mut">Histórico de preços (${i.history.length})</summary>${i.history.slice().reverse().map(h=>`<div class="mut">${new Date(h.date).toLocaleDateString('pt-BR')}: ${brl(h.pkgPrice)} / ${h.pkgQty} ${esc(i.unit)} → ${brl4(h.pkgQty?h.pkgPrice/h.pkgQty:0)}</div>`).join('')}</details>`:''}
   <label style="margin-top:10px">Observações</label><textarea id="f_notes">${esc(i.notes)}</textarea>
   <label style="margin-top:10px;font-size:15px;color:var(--ink)"><input type="checkbox" id="f_conf" style="width:auto" ${i.confirmed?'checked':''}> Preço e unidade confirmados</label>
   <div class="row" style="margin-top:14px"><button class="b" onclick="saveItem('${i.id}')">Salvar</button>${id?`<button class="s" onclick="dupItem('${id}')">Duplicar</button><button class="d" onclick="delItem('${id}')">Excluir</button>`:''}<button class="s" onclick="closeDlg()">Cancelar</button></div>`);
@@ -228,7 +232,8 @@ function calcPrev(){ const p=num(f_price.value), q=num(f_qty.value); document.ge
 function saveItem(id) {
   const data = {name:f_name.value.trim(), category:f_cat.value.trim(), pkgPrice:num(f_price.value), pkgQty:num(f_qty.value)||1, unit:f_unit.value.trim()||'un', pkgLabel:f_pkg.value.trim(), supplier:f_sup.value.trim(), stock:num(f_stock.value), minStock:num(f_min.value), notes:f_notes.value, confirmed:f_conf.checked, updated:Date.now()};
   if (!data.name) return alert('Informe o nome');
-  if (id) Object.assign(itemById(id), data); else DB.items.push({id:uid(), ...data});
+  if (id) { const it = itemById(id); if (it.pkgPrice !== data.pkgPrice || it.pkgQty !== data.pkgQty) (it.history ||= []).push({date:Date.now(), pkgPrice:it.pkgPrice, pkgQty:it.pkgQty}); Object.assign(it, data); }
+  else DB.items.push({id:uid(), history:[], ...data});
   save(); closeDlg();
 }
 function dupItem(id){ const c = {...itemById(id), id:uid(), name:itemById(id).name+' (cópia)'}; DB.items.push(c); save(); editItem(c.id); }
@@ -323,9 +328,11 @@ VIEWS.ai = () => {
   const S = DB.settings, key = S.provider==='groq'?S.groqKey:S.geminiKey;
   return `<div class="card">${key?'':`<p class="neg">Configure a chave da API em ⚙️ Config primeiro.</p>`}
   <p class="mut" style="margin-top:0">O assistente vê seus insumos e procedimentos. Ele pode sugerir/cadastrar itens, montar procedimentos, conferir custos, sugerir preço. Ações propostas aparecem com botão “Aplicar” — nada muda sem você confirmar. Preços sugeridos pela IA podem estar errados: confirme sempre.</p>
-  <div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}</div>
+  <div id="imgPrev">${PENDING_IMG?`<p class="mut">📎 Foto anexada <button class="d" onclick="PENDING_IMG=null;render()">remover</button></p>`:''}</div><div class="chat" id="chat">${DB.chat.map((m,ix)=>msgHtml(m,ix)).join('')}</div>
   <div class="row" style="margin-top:10px"><div style="flex:5"><textarea id="ask" placeholder="Ex.: Monte o procedimento 'Restauração resina classe II' com os itens que eu já tenho; ou: Cadastre 'Resina Z350 4g' a R$ 90"></textarea></div>
-  <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px"><button class="b" id="sendBtn" onclick="sendAI()">Enviar</button><button class="s" onclick="if(confirm('Limpar conversa?')){DB.chat=[];save();render()}">Limpar</button></div></div></div>`;
+  <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px"><button class="b" id="sendBtn" onclick="sendAI()">Enviar</button>
+  <button class="s" id="micBtn" onclick="toggleRec()" style="font-size:18px">🎤 Falar</button>
+  <label class="s" style="text-align:center;padding:8px 12px;background:var(--pri2);border-radius:9px;color:var(--pri)">📷 Foto<input type="file" accept="image/*" style="display:none" onchange="attachImg(this.files[0])"></label><button class="s" onclick="if(confirm('Limpar conversa?')){DB.chat=[];save();render()}">Limpar</button></div></div></div>`;
 };
 afterRender.ai = () => { const c = document.getElementById('chat'); c.scrollTop = c.scrollHeight; };
 function msgHtml(m, ix) {
@@ -343,6 +350,8 @@ function describeAction(a) {
   if (a.action === 'add_item') return `Novo insumo: ${a.name} — ${brl(num(a.pkgPrice))} (${a.pkgLabel||'emb.'} com ${a.pkgQty} ${a.unit})`;
   if (a.action === 'update_item') return `Atualizar insumo "${a.name}": ${Object.entries(a.set||{}).map(([k,v])=>k+'='+v).join(', ')}`;
   if (a.action === 'add_procedure') return `Novo ${a.isKit?'kit':'procedimento'}: ${a.name} (${(a.lines||[]).length} itens${a.price?', preço '+brl(num(a.price)):''})`;
+  if (a.action === 'delete_item') return `Excluir insumo: ${a.name}`;
+  if (a.action === 'delete_procedure') return `Excluir procedimento/kit: ${a.name}`;
   if (a.action === 'update_procedure') return `Atualizar procedimento "${a.name}": ${Object.keys(a.set||{}).join(', ')}`;
   return JSON.stringify(a);
 }
@@ -363,6 +372,8 @@ function applyActions(ix) {
     if (a.action === 'add_item') DB.items.push({id:uid(), name:a.name, category:a.category||'', pkgPrice:num(a.pkgPrice), pkgQty:num(a.pkgQty)||1, unit:a.unit||'un', pkgLabel:a.pkgLabel||'', supplier:a.supplier||'', stock:0, minStock:0, confirmed:false, notes:'Criado pela IA — confirmar', updated:Date.now()});
     else if (a.action === 'update_item') { const it = findItem(a.name); if (it) { const s = a.set||{}; ['pkgPrice','pkgQty','stock','minStock'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(it, s, {confirmed:false, updated:Date.now()}); } else warn.push('Insumo não encontrado: '+a.name); }
     else if (a.action === 'add_procedure') { const {out, missing} = toLines(a.lines); missing.forEach(m=>warn.push('Item não encontrado: '+m)); DB.procedures.push({id:uid(), name:a.name, area:a.isKit?'Kit':(a.area||'HOF'), isKit:!!a.isKit, minutes:num(a.minutes), price:num(a.price), notes:a.notes||'', lines:out}); }
+    else if (a.action === 'delete_item') { const it = findItem(a.name); if (!it) { warn.push('Não encontrado: '+a.name); continue; } DB.items = DB.items.filter(x=>x!==it); DB.procedures.forEach(p => p.lines = p.lines.filter(l => !(l.type==='item' && l.ref===it.id))); }
+    else if (a.action === 'delete_procedure') { const p = findProc(a.name); if (!p) { warn.push('Não encontrado: '+a.name); continue; } DB.procedures = DB.procedures.filter(x=>x!==p); DB.procedures.forEach(q => q.lines = q.lines.filter(l => !(l.type==='kit' && l.ref===p.id))); }
     else if (a.action === 'update_procedure') { const p = findProc(a.name); if (!p) { warn.push('Procedimento não encontrado: '+a.name); continue; } const s = {...(a.set||{})}; if (s.lines) { const r = toLines(s.lines); s.lines = r.out; r.missing.forEach(m=>warn.push('Item não encontrado: '+m)); } ['minutes','price'].forEach(k=>{ if (k in s) s[k]=num(s[k]); }); Object.assign(p, s); }
   }
   DB.chat[ix].applied = true; save(); render();
@@ -387,11 +398,45 @@ Para propor mudanças no sistema, inclua UM bloco \`\`\`json com {"actions":[...
 {"action":"update_item","name":"nome existente","set":{"pkgPrice":0,"pkgQty":1,"unit":"ml"}}
 {"action":"add_procedure","name":"...","area":"HOF|Odontologia","isKit":false,"minutes":30,"price":0,"notes":"","lines":[{"item":"nome exato do insumo","qty":1},{"kit":"nome do kit","qty":1}]}
 {"action":"update_procedure","name":"nome existente","set":{"price":0,"minutes":30,"lines":[...]}}
+{"action":"delete_item","name":"..."}  {"action":"delete_procedure","name":"..."}
+O usuário costuma falar por áudio (transcrito) ou mandar foto de nota fiscal/embalagem: extraia TODOS os itens citados, com preço da embalagem, quantidade de unidades de uso dentro dela e unidade de uso. Ao atualizar um insumo existente, use update_item em vez de criar duplicado. Pode propor muitas ações num mesmo bloco.
 Em "lines" use somente nomes de insumos existentes; se precisar de um novo, crie antes com add_item no mesmo bloco.`;
 }
+let PENDING_IMG = null, REC = null, CHUNKS = [];
+function attachImg(f) { if (!f) return; if (DB.settings.provider !== 'gemini') alert('Leitura de foto funciona com o Gemini. Troque o provedor em Config.');
+  const img = new Image(); img.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 1600 / Math.max(img.width, img.height)); c.width = img.width*k; c.height = img.height*k; c.getContext('2d').drawImage(img,0,0,c.width,c.height); PENDING_IMG = c.toDataURL('image/jpeg', .85).split(',')[1]; render(); }; img.src = URL.createObjectURL(f); }
+async function toggleRec() {
+  const btn = document.getElementById('micBtn');
+  if (REC && REC.state === 'recording') { REC.stop(); btn.textContent = '⏳ transcrevendo…'; return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    REC = new MediaRecorder(stream); CHUNKS = [];
+    REC.ondataavailable = e => CHUNKS.push(e.data);
+    REC.onstop = async () => { stream.getTracks().forEach(t=>t.stop()); const blob = new Blob(CHUNKS, {type: REC.mimeType || 'audio/mp4'});
+      try { const txt = await transcribe(blob); const box = document.getElementById('ask'); box.value = (box.value ? box.value + ' ' : '') + txt.trim(); if (DB.settings.autoSend) sendAI(); }
+      catch (e) { alert('Erro ao transcrever: ' + e.message); }
+      const b = document.getElementById('micBtn'); if (b) { b.textContent = '🎤 Falar'; b.style.background=''; } };
+    REC.start(); btn.textContent = '⏹️ Parar'; btn.style.background = '#fde8e6';
+  } catch (e) { alert('Microfone indisponível: ' + e.message + '\nDica: use o 🎤 do teclado do iPad para ditar.'); }
+}
+async function transcribe(blob) {
+  const S = DB.settings;
+  if (S.provider === 'groq') {
+    const fd = new FormData(); const ext = (blob.type.includes('webm') ? 'webm' : 'mp4');
+    fd.append('file', blob, 'audio.' + ext); fd.append('model', S.groqAudioModel); fd.append('language', 'pt');
+    const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {method:'POST', headers:{Authorization:'Bearer '+S.groqKey}, body:fd});
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status); return j.text;
+  }
+  const b64 = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result.split(',')[1]); fr.readAsDataURL(blob); });
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.geminiModel)}:generateContent`, {method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':S.geminiKey},
+    body: JSON.stringify({contents:[{role:'user', parts:[{text:'Transcreva fielmente este áudio em português do Brasil. Responda só com a transcrição, números como dígitos.'},{inline_data:{mime_type:(blob.type||'audio/mp4').split(';')[0], data:b64}}]}]})});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
+  return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '';
+}
 async function sendAI() {
-  const t = ask.value.trim(); if (!t) return;
-  DB.chat.push({role:'user', text:t}); save(); render();
+  const t = ask.value.trim() || (PENDING_IMG ? 'Leia esta foto e cadastre/atualize os insumos.' : ''); if (!t) return;
+  const img = PENDING_IMG; PENDING_IMG = null; window._sendImg = img;
+  DB.chat.push({role:'user', text: t + (img ? '\n📷 [foto anexada]' : '')}); save(); render();
   const btn = document.getElementById('sendBtn'); btn.disabled = true; btn.textContent = '…';
   try { DB.chat.push({role:'model', text: await callLLM()}); }
   catch (e) { DB.chat.push({role:'model', text:'⚠️ Erro: ' + e.message}); }
@@ -401,6 +446,7 @@ async function callLLM() {
   const S = DB.settings, hist = DB.chat.slice(-20).filter(m => !m.text.startsWith('⚠️'));
   if (S.provider === 'groq') {
     if (!S.groqKey) throw new Error('sem chave Groq');
+    window._sendImg = null;
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+S.groqKey},
       body: JSON.stringify({model:S.groqModel, temperature:0.3, messages:[{role:'system', content:systemPrompt()}, ...hist.map(m=>({role:m.role==='user'?'user':'assistant', content:m.text}))]})});
     const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
@@ -408,7 +454,8 @@ async function callLLM() {
   }
   if (!S.geminiKey) throw new Error('sem chave Gemini');
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.geminiModel)}:generateContent`, {method:'POST', headers:{'Content-Type':'application/json', 'x-goog-api-key':S.geminiKey},
-    body: JSON.stringify({systemInstruction:{parts:[{text:systemPrompt()}]}, generationConfig:{temperature:0.3}, contents: hist.map(m=>({role:m.role==='user'?'user':'model', parts:[{text:m.text}]}))})});
+    body: JSON.stringify({systemInstruction:{parts:[{text:systemPrompt()}]}, generationConfig:{temperature:0.3}, contents: hist.map((m,ix)=>({role:m.role==='user'?'user':'model', parts:[{text:m.text}, ...(ix===hist.length-1 && window._sendImg ? [{inline_data:{mime_type:'image/jpeg', data:window._sendImg}}] : [])]}))})});
+  window._sendImg = null;
   const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
   return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '(sem resposta)';
 }
@@ -429,6 +476,8 @@ VIEWS.cfg = () => { const S = DB.settings; return `<div class="card"><h2>Intelig
   <div class="row"><div style="flex:2"><label>Chave Gemini</label><input type="password" value="${esc(S.geminiKey)}" onchange="DB.settings.geminiKey=this.value.trim();save()"></div><div><label>Modelo</label><input value="${esc(S.geminiModel)}" onchange="DB.settings.geminiModel=this.value.trim();save()"></div></div>`
   :`<p class="mut">Pegue a chave grátis em <b>console.groq.com</b> → “API Keys” → “Create API Key”.</p>
   <div class="row"><div style="flex:2"><label>Chave Groq</label><input type="password" value="${esc(S.groqKey)}" onchange="DB.settings.groqKey=this.value.trim();save()"></div><div><label>Modelo</label><input value="${esc(S.groqModel)}" onchange="DB.settings.groqModel=this.value.trim();save()"></div></div>`}
+  ${S.provider==='groq'?`<div class="row"><div><label>Modelo de áudio (Groq)</label><input value="${esc(S.groqAudioModel)}" onchange="DB.settings.groqAudioModel=this.value.trim();save()"></div></div>`:''}
+  <label style="margin-top:10px;font-size:15px;color:var(--ink)"><input type="checkbox" style="width:auto" ${S.autoSend?'checked':''} onchange="DB.settings.autoSend=this.checked;save()"> Enviar automaticamente após gravar áudio</label><br>
   <button class="s" style="margin-top:8px" onclick="listModels()">Listar modelos disponíveis</button><div id="models" class="mut" style="margin-top:6px"></div>
   <p class="mut">A chave fica salva só neste iPad (não vai para o GitHub).</p></div>
   <div class="card"><h2>Backup</h2><p class="mut">Os dados ficam no navegador deste iPad. Faça backup com frequência (Arquivos/iCloud).</p>
